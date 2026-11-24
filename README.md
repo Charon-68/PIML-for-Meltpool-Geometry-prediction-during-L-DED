@@ -43,17 +43,8 @@ Provide a fast surrogate model that can evaluate candidate process settings with
 
 ## Web app
 
-A local website for the frozen model: sliders for the process parameters; predicted bead width, height and depth (physics-informed PINN, with the GBM baseline alongside); the PINN temperature field as a cross-section and a top view; a warning when inputs fall outside the training data; and CSV batch prediction.
-
-```bash
-uv run python app/server.py            # http://127.0.0.1:5050, loads the latest runs/*_model_bundle/bundle
-```
-
-The bundle is built once (about 3 minutes on CPU) from the frozen config:
+The website (Streamlit app for deployment, plus a local Flask version) lives on the **`web`** branch; see `DEPLOY.md` there. On `main`, `src/pinn_ded/serve.py` provides the inference code it uses, and the model bundle is built with:
 
 ```bash
 uv run python scripts/export_model.py --config configs/lab.json --name model_bundle
 ```
-
-- **Meltio (uncalibrated):** η is unknown, so the page has a what-if η slider (default 0.3, the training prior mean). Predictions are very sensitive to it. After the lab calibration tracks are measured, use `scripts/predict_lab.py`, which learns η from them; see `docs/LAB_PROTOCOL.md`.
-- **API:** `POST /api/predict` (JSON) and `POST /api/batch` (CSV).
