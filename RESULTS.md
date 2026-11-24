@@ -565,3 +565,24 @@ The k = 3 and k = 10 rows are matched units (2 draws each).
 - No variant beats GBM + aux overall.
 
 **Eight hybrid variants have now been designed against these same units, so the numbers above are optimistic.** Further variants should not be selected on these units. Freeze a candidate, measure the variance across seeds, and keep the Meltio tracks for the final test.
+
+## Seed check and frozen model (deadline-reduced)
+
+- **Full seed run stopped.** The planned 96-fit seed-variance run (`runs/20261125-023724_hybrid_mm_seeds`, STOPPED.txt) was stopped after 1 fit, because of the deadline.
+- **Reduced check instead.** `runs/20261125-024039_hybrid_mm_seeds_k3` refits only the decisive cell, new machine at k = 3 (2 calibration draws), with training seed 1.
+
+| MAE (mm), k = 3 | mm v2 seed 0 | mm v2 seed 1 | mm v4 seed 0 | mm v4 seed 1 |
+|---|---|---|---|---|
+| depth | 0.153 | 0.152 | 0.186 | 0.179 |
+| width | 0.513 | 0.483 | 0.254 | 0.250 |
+| height | 0.258 | 0.260 | 0.297 | 0.296 |
+
+The training-seed spread is ≤ 0.03 mm, so the v2 vs v4 trade-off at k = 3 is real and not seed noise:
+- v4 halves width error;
+- v4 costs about 0.03 mm in depth.
+
+Seed variance in the other units, including the N = 5 failures of v4, was not measured.
+
+**Frozen model for the lab test: hybrid_mm_v2** (`configs/lab.json`, `scripts/predict_lab.py`, protocol in `docs/LAB_PROTOCOL.md`).
+- The Meltio is a single-alloy machine, so v4's centred offset is identically zero there and v2 = v4.
+- Calibration tracks set the Meltio η directly. The dilution by other alloys that hurt v2 on the Feenstra machine does not apply.
