@@ -22,7 +22,7 @@ import numpy as np
 import torch
 
 from pinn_ded.pinn.pool import make_pool, sample_params
-from pinn_ded.pinn.thermal import Physics, Properties, ThermalPINN
+from pinn_ded.pinn.thermal import MaterialBank, MultiPhysics, Physics, Properties, ThermalPINN
 from pinn_ded.runlog import JsonlWriter, resume_run, start_run
 
 STOP = {"flag": False, "sig": None}
@@ -32,13 +32,25 @@ def _on_signal(signum, frame):
     STOP["flag"], STOP["sig"] = True, signum
 
 
-def losses(model, phys, pool, idx_i, idx_s, lq_i, lf_i, lq_s, lf_s, sigma_m):
+def losses(model, phys, pool, idx_i, idx_s, lq_i, lf_i, lq_s, lf_s, sigma_m, mid_i=None, mid_s=None):
     P, S = pool["int"], pool["surf"]
+    xi = () if mid_i is None else (mid_i,)
+    xs = () if mid_s is None else (mid_s,)
     ri = phys.interior(model, P["xi"][idx_i], P["y"][idx_i], P["z"][idx_i], P["lpe"][idx_i], lq_i, lf_i,
-                       P["G"][idx_i], P["dG"][idx_i])
+                       P["G"][idx_i], P["dG"][idx_i], *xi)
     rs = phys.surface(model, S["xi"][idx_s], S["y"][idx_s], S["lpe"][idx_s], lq_s, lf_s, S["G"][idx_s],
-                      S["dG"][idx_s], sigma_m)
+                      S["dG"][idx_s], sigma_m, *xs)
     return (ri**2).mean(), (rs**2).mean()
+
+
+def _inputs(cfg: dict) -> dict:
+    if "materials" in cfg:
+        files = {f"material_{m}": f"materials/{m}.json" for m in cfg["materials"]}
+    else:
+        files = {"material": f"materials/{cfg['material']}.json"}
+    if cfg.get("init_from"):
+        files["init_from"] = cfg["init_from"]
+    return files
 
 
 def atomic_save(obj, path: Path):
@@ -61,30 +73,42 @@ def main() -> None:
     args = ap.parse_args()
     if args.resume:
         cfg = json.loads((Path(args.resume) / "config.json").read_text())
-        run_dir, log = resume_run(args.resume, {"material": f"materials/{cfg['material']}.json"})
+        run_dir, log = resume_run(args.resume, _inputs(cfg))
     else:
         if not (args.config and args.name):
             ap.error("--config and --name are required unless --resume is given")
         cfg = json.loads(Path(args.config).read_text())
         if args.max_steps:
             cfg["train"]["steps"] = args.max_steps
-        run_dir, log = start_run(args.name, cfg, {"material": f"materials/{cfg['material']}.json"},
-                                 launcher=__file__)
+        run_dir, log = start_run(args.name, cfg, _inputs(cfg), launcher=__file__)
     tc = cfg["train"]
     torch.set_num_threads(tc["threads"])
     ckdir = run_dir / "checkpoints"
     ckdir.mkdir(exist_ok=True)
 
-    props = Properties(cfg["material"], cfg["mush_min_K"])
-    phys = Physics(props, cfg["T0_K"], cfg["T_ref_K"], cfg["h_conv_W_m2K"], cfg["emissivity"])
-    log.info("reference props at %.1f K: k0=%.3f rho0=%.1f cp0=%.1f  (T_liq=%.0f, T_sol=%.0f, mush std=%.1f K)",
+    multi = "materials" in cfg
+    if multi:
+        bank = MaterialBank(cfg["materials"], cfg["T0_K"], cfg["mush_min_K"])
+        phys = MultiPhysics(bank, cfg["h_conv_W_m2K"], cfg["emissivity"])
+        for i, n in enumerate(bank.names):
+            log.info("material %s: k0=%.2f rho0cp0=%.3e dT_liq=%.0f descriptor=%s", n, bank.k0[i], bank.rc0[i],
+                     bank.dTm[i], [round(float(x), 3) for x in bank.feat[i]])
+        n_mat = len(bank.names)
+    props = Properties(cfg["materials"][0] if multi else cfg["material"], cfg["mush_min_K"])
+    if not multi:
+        phys = Physics(props, cfg["T0_K"], cfg["T_ref_K"], cfg["h_conv_W_m2K"], cfg["emissivity"])
+        log.info("reference props at %.1f K: k0=%.3f rho0=%.1f cp0=%.1f  (T_liq=%.0f, T_sol=%.0f, mush std=%.1f K)",
              cfg["T_ref_K"], phys.k0, phys.rho0, phys.cp0, props.Tl, props.Ts, props.mush_std)
     rg = cfg["ranges"]
     torch.manual_seed(tc["seed"])  # seed before building the model so the initialisation is reproducible
     np.random.seed(tc["seed"])
     random.seed(tc["seed"])
     model = ThermalPINN(**cfg["model"], log_pe_range=tuple(map(math.log, rg["pe"])),
-                        log_q_range=tuple(map(math.log, rg["q"])), log_f_range=tuple(map(math.log, rg["f_liq"])))
+                        log_q_range=tuple(map(math.log, rg["q"])), log_f_range=tuple(map(math.log, rg["f_liq"])),
+                        n_mat_feat=MaterialBank.N_FEAT if multi else 0)
+    if cfg.get("init_from") and not args.resume:
+        model.load_v1(torch.load(cfg["init_from"], weights_only=False)["model"])
+        log.info("warm start from %s (material-input weights zeroed)", cfg["init_from"])
     opt = torch.optim.Adam(model.parameters(), lr=tc["lr"])
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=tc["steps"], eta_min=tc["lr_min"])
     gen = torch.Generator().manual_seed(tc["seed"])
@@ -126,7 +150,8 @@ def main() -> None:
         ni, ns = len(val["int"]["G"]), len(val["surf"]["G"])
         lq_i, lf_i = sample_params(ni, cfg, g)
         lq_s, lf_s = sample_params(ns, cfg, g)
-        li, ls = losses(model, phys, val, torch.arange(ni), torch.arange(ns), lq_i, lf_i, lq_s, lf_s, sigma_m)
+        mids = (torch.randint(n_mat, (ni,), generator=g), torch.randint(n_mat, (ns,), generator=g)) if multi else ()
+        li, ls = losses(model, phys, val, torch.arange(ni), torch.arange(ns), lq_i, lf_i, lq_s, lf_s, sigma_m, *mids)
         model.train()
         return li.item(), ls.item()
 
@@ -139,7 +164,9 @@ def main() -> None:
         idx_s = torch.randint(n_surf, (tc["batch_surface"],), generator=gen)
         lq_i, lf_i = sample_params(tc["batch_interior"], cfg, gen)
         lq_s, lf_s = sample_params(tc["batch_surface"], cfg, gen)
-        li, ls = losses(model, phys, pool, idx_i, idx_s, lq_i, lf_i, lq_s, lf_s, sigma_m)
+        mids = (torch.randint(n_mat, (tc["batch_interior"],), generator=gen),
+                torch.randint(n_mat, (tc["batch_surface"],), generator=gen)) if multi else ()
+        li, ls = losses(model, phys, pool, idx_i, idx_s, lq_i, lf_i, lq_s, lf_s, sigma_m, *mids)
         loss = li + tc["w_bc"] * ls
         if not torch.isfinite(loss):
             checkpoint("non-finite loss")

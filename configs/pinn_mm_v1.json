@@ -1,0 +1,61 @@
+{
+  "T0_K": 298.15,
+  "h_conv_W_m2K": 20.0,
+  "emissivity": 0.4,
+  "surface_loss_sigma_mm": 0.5,
+  "mush_min_K": 60.0,
+  "ranges": {
+    "pe": [
+      0.005,
+      20.0
+    ],
+    "q": [
+      0.5,
+      120.0
+    ],
+    "f_liq": [
+      1.0,
+      4.0
+    ]
+  },
+  "pool": {
+    "n_interior": 60000,
+    "n_surface": 20000,
+    "n_val_interior": 8000,
+    "n_val_surface": 3000,
+    "r_min": 0.03,
+    "r_max": 60.0,
+    "seed": 1234
+  },
+  "model": {
+    "width": 64,
+    "depth": 5,
+    "b_max": 2.0
+  },
+  "train": {
+    "steps": 20000,
+    "batch_interior": 2048,
+    "batch_surface": 1024,
+    "lr": 0.0005,
+    "lr_min": 1e-05,
+    "w_bc": 1.0,
+    "log_every": 50,
+    "val_every": 500,
+    "ckpt_every": 500,
+    "ckpt_minutes": 15,
+    "grad_clip": 1.0,
+    "seed": 0,
+    "threads": 6
+  },
+  "_notes": {
+    "mush_min_K": "60 K Gaussian latent-heat smoothing: 1500-step test gave rel. PDE residual MSE 0.155 (25 K), 0.043 (60 K), 0.031 (100 K); 25 K residual concentrated in the mushy zone",
+    "q_range": "Q<=120 covers data (Q~2-90); Q=300 implied unphysical source temperatures",
+    "multi_material": "each alloy scaled by its own reference state (T_ref = (T0 + T_liq)/2); material descriptor (MaterialBank) conditions the correction; warm start from pinn_v1 with material-input weights zeroed"
+  },
+  "materials": [
+    "SS316L",
+    "IN625",
+    "HastelloyX"
+  ],
+  "init_from": "runs/20261124-182055_pinn_v1/checkpoints/best.pt"
+}

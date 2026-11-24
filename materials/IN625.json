@@ -1,0 +1,212 @@
+{
+  "material": "IN625",
+  "units": "SI: T in K, k W/(m K), cp J/(kg K), rho kg/m^3, L J/kg",
+  "solid_fits": {
+    "k": {
+      "poly_in_T": [
+        6.158445191821594,
+        0.011787285242525015,
+        2.5270322818276425e-06
+      ],
+      "max_rel_fit_error": 0.014,
+      "fit_range_K": [
+        250,
+        1255
+      ]
+    },
+    "cp": {
+      "poly_in_T": [
+        337.4763788453566,
+        0.2485748106301559,
+        -3.0650491786679894e-06
+      ],
+      "max_rel_fit_error": 0.0038,
+      "note": "datasheet marks cp as calculated"
+    },
+    "rho": {
+      "poly_in_T": [
+        8515.382139071813,
+        -0.22769191510514072,
+        -0.00011245932049746085
+      ],
+      "max_rel_fit_error": 0.0003,
+      "note": "from rho_RT and the mean-CTE table: rho = rho_RT / (1 + a (T - T_RT))^3"
+    },
+    "valid_T_K": [
+      294.0,
+      1255.0
+    ],
+    "poly_convention": "c0 + c1*T + c2*T^2",
+    "source": "Special Metals, INCONEL alloy 625 technical bulletin (2013), Tables 2-3: https://www.specialmetals.com/documents/technical-bulletins/inconel/inconel-alloy-625.pdf (tables spot-checked against the PDF on 2026-11-24)",
+    "raw_tables": {
+      "k": [
+        [
+          116,
+          7.2
+        ],
+        [
+          144,
+          7.5
+        ],
+        [
+          200,
+          8.4
+        ],
+        [
+          255,
+          9.2
+        ],
+        [
+          294,
+          9.8
+        ],
+        [
+          311,
+          10.1
+        ],
+        [
+          366,
+          10.8
+        ],
+        [
+          477,
+          12.5
+        ],
+        [
+          589,
+          14.1
+        ],
+        [
+          700,
+          15.7
+        ],
+        [
+          811,
+          17.5
+        ],
+        [
+          922,
+          19.0
+        ],
+        [
+          1033,
+          20.8
+        ],
+        [
+          1144,
+          22.8
+        ],
+        [
+          1255,
+          25.2
+        ]
+      ],
+      "cp": [
+        [
+          255,
+          402
+        ],
+        [
+          294,
+          410
+        ],
+        [
+          366,
+          427
+        ],
+        [
+          477,
+          456
+        ],
+        [
+          589,
+          481
+        ],
+        [
+          700,
+          511
+        ],
+        [
+          811,
+          536
+        ],
+        [
+          922,
+          565
+        ],
+        [
+          1033,
+          590
+        ],
+        [
+          1144,
+          620
+        ],
+        [
+          1255,
+          645
+        ],
+        [
+          1366,
+          670
+        ]
+      ],
+      "cte_mean_1e6": [
+        [
+          366,
+          12.8
+        ],
+        [
+          477,
+          13.1
+        ],
+        [
+          589,
+          13.3
+        ],
+        [
+          700,
+          13.7
+        ],
+        [
+          811,
+          14.0
+        ],
+        [
+          922,
+          14.8
+        ],
+        [
+          1033,
+          15.3
+        ],
+        [
+          1144,
+          15.8
+        ],
+        [
+          1200,
+          16.2
+        ]
+      ],
+      "rho_RT": 8440.0
+    }
+  },
+  "T_solidus_K": {
+    "value": 1563.15,
+    "status": "datasheet melting range"
+  },
+  "T_liquidus_K": {
+    "value": 1623.15,
+    "status": "datasheet melting range"
+  },
+  "latent_heat_J_kg": {
+    "value": 290000.0,
+    "status": "source_value",
+    "note": "Feenstra et al. 2021 dataset column (290 J/g), for consistency with 316L/HastelloyX; open literature spans 209-290 kJ/kg (JMatPro 209.2, arXiv 2302.03146; 2.8e5, arXiv 1903.09076)"
+  },
+  "liquid": {
+    "status": "approximation",
+    "note": "above the fit range k, cp are held at their values at valid_T_K[1]; liquid k is multiplied by the liquid-conductivity factor f (as for SS316L)"
+  }
+}

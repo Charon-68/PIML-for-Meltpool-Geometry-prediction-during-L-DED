@@ -122,11 +122,12 @@ class ThermalPINN(nn.Module):
 
     def __init__(self, width: int = 64, depth: int = 5, b_max: float = 2.0,
                  log_pe_range=(math.log(5e-3), math.log(20.0)), log_q_range=(math.log(0.5), math.log(300.0)),
-                 log_f_range=(0.0, math.log(4.0))):
+                 log_f_range=(0.0, math.log(4.0)), n_mat_feat: int = 0):
         super().__init__()
         self.b_max = b_max
+        self.n_mat_feat = n_mat_feat  # 0 -> single-material v1 network (identical behaviour)
         self.ranges = torch.tensor([log_pe_range, log_q_range, log_f_range], dtype=torch.float32)
-        layers, d_in = [], 6
+        layers, d_in = [], 6 + n_mat_feat
         for i in range(depth):
             layers += [nn.Linear(d_in if i == 0 else width, width), nn.Tanh()]
         layers += [nn.Linear(width, 1)]
@@ -138,16 +139,31 @@ class ThermalPINN(nn.Module):
         lo, hi = self.ranges[i]
         return 2.0 * (v - lo) / (hi - lo) - 1.0
 
-    def correction(self, xi, y, z, log_pe, log_q, log_f):
-        feats = torch.stack([
-            torch.asinh(xi / 2.0), torch.asinh(y**2 / 4.0), torch.asinh(z / 2.0),
-            self._norm(log_pe, 0), self._norm(log_q, 1), self._norm(log_f, 2)], -1)
+    def correction(self, xi, y, z, log_pe, log_q, log_f, mfeat=None):
+        cols = [torch.asinh(xi / 2.0), torch.asinh(y**2 / 4.0), torch.asinh(z / 2.0),
+                self._norm(log_pe, 0), self._norm(log_q, 1), self._norm(log_f, 2)]
+        feats = torch.stack(cols, -1)
+        if self.n_mat_feat:
+            feats = torch.cat([feats, mfeat.expand(*feats.shape[:-1], self.n_mat_feat)], -1)
         return self.b_max * torch.tanh(self.net(feats).squeeze(-1))
 
-    def temperature(self, xi, y, z, log_pe, log_q, log_f):
+    def temperature(self, xi, y, z, log_pe, log_q, log_f, mfeat=None):
         """T* at arbitrary points (computes the ET backbone on the fly)."""
         g = et_field(xi, y, z, torch.exp(log_pe))
-        return g * torch.exp(self.correction(xi, y, z, log_pe, log_q, log_f))
+        return g * torch.exp(self.correction(xi, y, z, log_pe, log_q, log_f, mfeat))
+
+    def load_v1(self, state: dict) -> None:
+        """Warm start from a single-material network: copy all weights, zero the material-input columns, so
+        the multi-material model starts as the v1 field for every alloy."""
+        own = self.state_dict()
+        for k, v in state.items():
+            if k == "net.0.weight" and own[k].shape != v.shape:
+                w = torch.zeros_like(own[k])
+                w[:, : v.shape[1]] = v
+                own[k] = w
+            else:
+                own[k] = v
+        self.load_state_dict(own)
 
 
 class Physics:
@@ -205,4 +221,90 @@ class Physics:
         qstar = torch.exp(-(xi**2 + y**2) / 2.0) / (2.0 * math.pi)
         loss_flux = self.h * (T - self.T0) + self.eps * SIGMA_SB * (T**4 - self.T0**4)
         r = kappa * dTz - qstar + sigma_m / (self.k0 * theta) * loss_flux
+        return r / (qstar + G * eB + 1e-12)
+
+
+# ------------------------------------------------------------------------------ multiple materials
+class MaterialBank:
+    """Several alloys, each with its own reference state (T_ref = mid-point of T0 and its liquidus) and a
+    dimensionless descriptor used to condition the correction network:
+        [log(L / (cp0 dT_liq)), log(k(T_liq)/k0), log(k(T0)/k0), log(rho cp(T_liq) / rho0 cp0), 10 (Tl - Ts)/dT_liq]
+    """
+
+    N_FEAT = 5
+
+    def __init__(self, names: list[str], T0: float, mush_min_K: float):
+        self.names = list(names)
+        self.T0 = T0
+        self.props = [Properties(n, mush_min_K) for n in names]
+        k0, rc0, dT, feats = [], [], [], []
+        for p in self.props:
+            T_ref = 0.5 * (T0 + p.Tl)
+            k, rho, cp = p.reference(T_ref)
+            k0.append(k)
+            rc0.append(rho * cp)
+            dT.append(p.Tl - T0)
+            Tl, Tz = torch.tensor(p.Tl, dtype=torch.float64), torch.tensor(T0, dtype=torch.float64)
+            kl = float(p._solid(p.ck, Tl))
+            ks = float(p._solid(p.ck, Tz))
+            rcl = float(p._solid(p.crho, Tl) * p._solid(p.ccp, Tl))
+            feats.append([math.log(p.L / (cp * (p.Tl - T0))), math.log(kl / k), math.log(ks / k),
+                          math.log(rcl / (rho * cp)), 10.0 * (p.Tl - p.Ts) / (p.Tl - T0)])
+        self.k0 = torch.tensor(k0, dtype=torch.float32)
+        self.rc0 = torch.tensor(rc0, dtype=torch.float32)
+        self.dTm = torch.tensor(dT, dtype=torch.float32)
+        self.feat = torch.tensor(feats, dtype=torch.float32)
+
+    def index(self, names) -> torch.Tensor:
+        return torch.tensor([self.names.index(n) for n in names], dtype=torch.long)
+
+    def _gather(self, fn, T, mid):
+        vals = torch.stack([fn(p) for p in self.props], -1)  # (..., M)
+        return vals.gather(-1, mid.unsqueeze(-1)).squeeze(-1)
+
+    def k(self, T, f, mid):
+        return self._gather(lambda p: p.k(T, f), T, mid)
+
+    def rho_cp_app(self, T, mid):
+        return self._gather(lambda p: p.rho_cp_app(T), T, mid)
+
+
+class MultiPhysics(Physics):
+    """Physics residuals with a material index per point (each alloy scaled by its own reference state)."""
+
+    def __init__(self, bank: MaterialBank, h_conv: float, emissivity: float):
+        self.bank, self.T0, self.h, self.eps = bank, bank.T0, h_conv, emissivity
+
+    def interior(self, model, xi, y, z, log_pe, log_q, log_f, G, dG, mid):
+        b = self.bank
+        xi, y, z = (v.clone().requires_grad_(True) for v in (xi, y, z))
+        pe, mf = torch.exp(log_pe), b.feat[mid]
+        B = model.correction(xi, y, z, log_pe, log_q, log_f, mf)
+        dB = torch.autograd.grad(B.sum(), (xi, y, z), create_graph=True)
+        lapB = sum(torch.autograd.grad(dB[i].sum(), v, create_graph=True)[0] for i, v in enumerate((xi, y, z)))
+        eB = torch.exp(B)
+        grad = [eB * (dG[:, i] + G * dB[i]) for i in range(3)]
+        lapT = eB * (-pe * dG[:, 0] + 2 * sum(dG[:, i] * dB[i] for i in range(3)) + G * lapB
+                     + G * sum(bb * bb for bb in dB))
+        theta = torch.exp(log_q) * b.dTm[mid]
+        T = self.T0 + theta * G * eB
+        kappa = b.k(T, torch.exp(log_f), mid) / b.k0[mid]
+        dkappa = torch.autograd.grad(kappa.sum(), T, create_graph=True, allow_unused=True,
+                                     materialize_grads=True)[0]
+        C = b.rho_cp_app(T, mid) / b.rc0[mid]
+        r = kappa * lapT + dkappa * theta * sum(g * g for g in grad) + pe * C * grad[0]
+        return r / (eB * (G + dG.abs().sum(-1)) + 1e-12)
+
+    def surface(self, model, xi, y, log_pe, log_q, log_f, G, dG, sigma_m, mid):
+        b = self.bank
+        z = torch.zeros_like(xi, requires_grad=True)
+        B = model.correction(xi, y, z, log_pe, log_q, log_f, b.feat[mid])
+        dBz = torch.autograd.grad(B.sum(), z, create_graph=True)[0]
+        eB = torch.exp(B)
+        theta = torch.exp(log_q) * b.dTm[mid]
+        T = self.T0 + theta * G * eB
+        kappa = b.k(T, torch.exp(log_f), mid) / b.k0[mid]
+        qstar = torch.exp(-(xi**2 + y**2) / 2.0) / (2.0 * math.pi)
+        loss_flux = self.h * (T - self.T0) + self.eps * SIGMA_SB * (T**4 - self.T0**4)
+        r = kappa * eB * (dG[:, 2] + G * dBz) - qstar + sigma_m / (b.k0[mid] * theta) * loss_flux
         return r / (qstar + G * eB + 1e-12)

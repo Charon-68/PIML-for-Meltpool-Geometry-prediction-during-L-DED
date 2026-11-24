@@ -92,3 +92,33 @@ def test_properties_are_physical():
     # latent heat integrates to L (per unit mass, divide by a nominal rho)
     rc = p.rho_cp_app(T)
     assert rc.max() > 3 * rc[0]
+
+
+def test_multimaterial_reduces_to_single_material():
+    from pinn_ded.pinn.thermal import MaterialBank, MultiPhysics
+    bank = MaterialBank(["SS316L"], T0=298.15, mush_min_K=60.0)
+    T_ref = 0.5 * (298.15 + bank.props[0].Tl)
+    single = Physics(Properties("SS316L", 60.0), 298.15, T_ref, 20.0, 0.4)
+    multi = MultiPhysics(bank, 20.0, 0.4)
+    torch.manual_seed(0)
+    v1 = ThermalPINN().double()
+    for prm in v1.parameters():  # non-trivial correction
+        torch.nn.init.normal_(prm, std=0.3)
+    mm = ThermalPINN(n_mat_feat=MaterialBank.N_FEAT).double()
+    mm.load_v1(v1.state_dict())
+    bank.feat, bank.k0, bank.rc0, bank.dTm = (t.double() for t in (bank.feat, bank.k0, bank.rc0, bank.dTm))
+    rng = np.random.default_rng(3)
+    n = 64
+    xi, y = torch.tensor(rng.uniform(-4, 2, n)), torch.tensor(rng.uniform(0, 3, n))
+    z = torch.tensor(-rng.uniform(0.2, 3, n))
+    lp, lq = torch.tensor(rng.uniform(-3, 2, n)), torch.tensor(rng.uniform(0, 4, n))
+    lf = torch.tensor(rng.uniform(0, 1, n))
+    Gd = et_field_and_grad(xi, y, z, torch.exp(lp))
+    mid = torch.zeros(n, dtype=torch.long)
+    r1 = single.interior(v1, xi, y, z, lp, lq, lf, Gd[:, 0], Gd[:, 1:])
+    r2 = multi.interior(mm, xi, y, z, lp, lq, lf, Gd[:, 0], Gd[:, 1:], mid)
+    assert torch.allclose(r1, r2, rtol=1e-6, atol=1e-8), (r1 - r2).abs().max()
+    Gs = et_field_and_grad(xi, y, torch.zeros(n), torch.exp(lp))
+    s1 = single.surface(v1, xi, y, lp, lq, lf, Gs[:, 0], Gs[:, 1:], torch.tensor(5e-4))
+    s2 = multi.surface(mm, xi, y, lp, lq, lf, Gs[:, 0], Gs[:, 1:], torch.tensor(5e-4), mid)
+    assert torch.allclose(s1, s2, rtol=1e-6, atol=1e-8), (s1 - s2).abs().max()

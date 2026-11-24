@@ -1,0 +1,188 @@
+{
+  "material": "HastelloyX",
+  "units": "SI: T in K, k W/(m K), cp J/(kg K), rho kg/m^3, L J/kg",
+  "solid_fits": {
+    "k": {
+      "poly_in_T": [
+        2.9783466889277044,
+        0.023093729729514116,
+        -2.622140335372676e-06
+      ],
+      "max_rel_fit_error": 0.0557,
+      "fit_range_K": [
+        250,
+        1173
+      ]
+    },
+    "cp": {
+      "poly_in_T": [
+        560.8519380293568,
+        -0.36617393313791136,
+        0.0004248702182900469
+      ],
+      "max_rel_fit_error": 0.0078,
+      "note": ""
+    },
+    "rho": {
+      "poly_in_T": [
+        8311.951318733489,
+        -0.2919164494393438,
+        -6.829999872284897e-05
+      ],
+      "max_rel_fit_error": 0.0001,
+      "note": "from rho_RT and the mean-CTE table: rho = rho_RT / (1 + a (T - T_RT))^3"
+    },
+    "valid_T_K": [
+      295.0,
+      1173.0
+    ],
+    "poly_convention": "c0 + c1*T + c2*T^2",
+    "source": "Haynes International, HASTELLOY X alloy brochure (2022), physical properties (metric rows): https://haynesintl.com/wp-content/uploads/2023/09/x-brochure.pdf (tables spot-checked against the PDF on 2026-11-24)",
+    "raw_tables": {
+      "k": [
+        [
+          298,
+          9.2
+        ],
+        [
+          373,
+          11.2
+        ],
+        [
+          473,
+          14.1
+        ],
+        [
+          873,
+          20.9
+        ],
+        [
+          923,
+          21.9
+        ],
+        [
+          973,
+          22.8
+        ],
+        [
+          1023,
+          23.8
+        ],
+        [
+          1073,
+          24.7
+        ],
+        [
+          1123,
+          25.7
+        ],
+        [
+          1173,
+          26.7
+        ]
+      ],
+      "cp": [
+        [
+          295,
+          486
+        ],
+        [
+          373,
+          487
+        ],
+        [
+          473,
+          484
+        ],
+        [
+          573,
+          491
+        ],
+        [
+          673,
+          507
+        ],
+        [
+          773,
+          531
+        ],
+        [
+          873,
+          564
+        ],
+        [
+          973,
+          606
+        ],
+        [
+          1073,
+          657
+        ],
+        [
+          1173,
+          716
+        ],
+        [
+          1273,
+          784
+        ]
+      ],
+      "cte_mean_1e6": [
+        [
+          373,
+          13.9
+        ],
+        [
+          773,
+          15.0
+        ],
+        [
+          873,
+          15.3
+        ],
+        [
+          973,
+          15.7
+        ],
+        [
+          1023,
+          15.9
+        ],
+        [
+          1073,
+          16.0
+        ],
+        [
+          1123,
+          16.2
+        ],
+        [
+          1173,
+          16.4
+        ],
+        [
+          1248,
+          16.6
+        ]
+      ],
+      "rho_RT": 8220.0
+    }
+  },
+  "T_solidus_K": {
+    "value": 1533.15,
+    "status": "datasheet melting range"
+  },
+  "T_liquidus_K": {
+    "value": 1628.15,
+    "status": "datasheet melting range"
+  },
+  "latent_heat_J_kg": {
+    "value": 276000.0,
+    "status": "source_value",
+    "note": "Feenstra et al. 2021 dataset column (276 J/g); no open measured value found"
+  },
+  "liquid": {
+    "status": "approximation",
+    "note": "above the fit range k, cp are held at their values at valid_T_K[1]; liquid k is multiplied by the liquid-conductivity factor f (as for SS316L)"
+  }
+}
