@@ -50,7 +50,7 @@ class EagarTsaiBaseline:
                                               w=("width_mm", "mean"), d=("depth_mm", "mean"),
                                               h=("height_mm", "mean")).reset_index()
             g = g[g.w.notna() & g.d.notna()]
-            key = (src, tuple(sorted(g.param_group)), json.dumps(self.cfg, sort_keys=True), eps)
+            key = (self.cache_tag(), src, tuple(sorted(g.param_group)), json.dumps(self.cfg, sort_keys=True), eps)
             if key in _FIT_CACHE:
                 self.params[src] = dict(_FIT_CACHE[key], cached=True)
                 continue
@@ -84,12 +84,17 @@ class EagarTsaiBaseline:
             if log is not None:
                 log.info("  ET fit %s: %s", src, self.params[src])
 
+    def cache_tag(self) -> str:
+        """Identifies the forward model in the fit cache (different models must never share fits)."""
+        return type(self).__name__
+
     def _h_base(self, g: pd.DataFrame, w_mm: np.ndarray) -> np.ndarray:
         mdot = g.powder_feed_g_min.values / 1000.0 / 60.0  # kg/s
         v = g.v_mm_s.values * 1e-3
         with np.errstate(divide="ignore", invalid="ignore"):
             area = mdot / (self.rho_room * v)  # m^2 if all powder deposited
-            h = 1.5 * area / (w_mm * 1e-3) * 1e3  # mm, parabolic cap A = 2/3 w h
+            # mm, parabolic cap A = 2/3 w h; width floored so a near-zero predicted pool cannot blow h up
+            h = 1.5 * area / (np.maximum(w_mm, self.cfg.get("h_width_floor_mm", 0.1)) * 1e-3) * 1e3
         return np.where(w_mm > 0, h, 0.0)
 
     def predict(self, df: pd.DataFrame) -> pd.DataFrame:
@@ -133,6 +138,10 @@ class PinnBaseline(EagarTsaiBaseline):
         self.k0, self.alpha0 = phys.k0, phys.k0 / (phys.rho0 * phys.cp0)
         self.dTm = props.Tl - pinn_cfg["T0_K"]
         self.n_clipped = 0
+        self.table_path = str(table_path)
+
+    def cache_tag(self) -> str:
+        return f"{type(self).__name__}:{self.table_path}"
 
     def _wd(self, g: pd.DataFrame, eta: float, sigma_m, f: float = 1.0) -> tuple[np.ndarray, np.ndarray]:
         sigma_m = np.broadcast_to(np.asarray(sigma_m, float), (len(g),))

@@ -67,15 +67,16 @@
         1.0
       ],
       "sigma_mm": [
-        0.05,
-        2.0
+        0.1,
+        1.0
       ],
       "f": [
         1.0,
         4.0
       ]
     },
-    "solver_iters": 22
+    "solver_iters": 22,
+    "h_width_floor_mm": 0.1
   },
   "gbm": {
     "max_iter": 400,
@@ -125,5 +126,8 @@
     "L0_pinn_f1",
     "L1_gbm_target",
     "L1_gbm_aux"
-  ]
+  ],
+  "_notes": {
+    "sigma_bounds": "sigma in [0.1, 1.0] mm (spot diameter 0.4-4 mm): earlier [0.05, 2] let small-N fits run to an unphysical 0.05 mm"
+  }
 }
