@@ -1,0 +1,78 @@
+{
+  "model_config": "configs/hybrid_mm_v2.json",
+  "fit": {
+    "params": {
+      "akhavan2023": {
+        "eta": 0.44019415974617004,
+        "f": 2.1661717891693115,
+        "sigma_mm": 0.23556342720985413
+      },
+      "feenstra2021": {
+        "eta": 0.17501336336135864,
+        "f": 2.9066648483276367,
+        "sigma_mm": null
+      }
+    },
+    "catchment": {
+      "akhavan2023": 0.07759407935117411,
+      "feenstra2021": 0.2505565472432127,
+      "meltio_lab": 1.0
+    },
+    "fit_seconds": 236.46867203712463
+  },
+  "gbm_materials": [
+    "HastelloyX",
+    "IN625",
+    "SS316L"
+  ],
+  "gbm_sources": [
+    "akhavan2023",
+    "feenstra2021",
+    "meltio_lab"
+  ],
+  "envelope": {
+    "P_W": [
+      200.0,
+      4000.0
+    ],
+    "v_mm_s": [
+      0.16666666666666666,
+      31.666666666666668
+    ],
+    "spot_d_mm": [
+      1.0,
+      4.9
+    ],
+    "powder_feed_g_min": [
+      0.35,
+      29.4
+    ]
+  },
+  "machines": [
+    {
+      "id": "meltio",
+      "label": "Meltio M450 (laser-wire, uncalibrated)",
+      "source": "meltio_lab",
+      "feed": "wire",
+      "default_spot_mm": 1.6,
+      "default_wire_d_mm": 1.0,
+      "note": "zero-shot: eta borrowed from feenstra2021, catchment 1.0"
+    },
+    {
+      "id": "trumpf",
+      "label": "Trumpf TruLaser Cell 7040 (laser-powder, Feenstra 2021)",
+      "source": "feenstra2021",
+      "feed": "powder",
+      "default_spot_mm": 2.0,
+      "note": "fitted"
+    },
+    {
+      "id": "optomec",
+      "label": "Optomec LENS MTS 500 (laser-powder, Akhavan 2023)",
+      "source": "akhavan2023",
+      "feed": "powder",
+      "default_spot_mm": null,
+      "note": "fitted; spot unknown, learned beam size used"
+    }
+  ]
+}

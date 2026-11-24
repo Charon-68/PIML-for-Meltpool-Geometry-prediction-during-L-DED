@@ -1,0 +1,1 @@
+Copied from runs/20261125-030541_model_bundle/bundle (frozen hybrid_mm_v2 + GBM_aux, trained on all public DED data; export commit in SOURCE_git.txt).
