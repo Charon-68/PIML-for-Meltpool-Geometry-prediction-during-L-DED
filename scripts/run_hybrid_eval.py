@@ -67,11 +67,13 @@ def main() -> None:
 
     def run_unit(exp, setting, rep, fold, train, test, transfer=None):
         for var in cfg["variants"]:
+            if var.get("experiments") and exp not in var["experiments"]:
+                continue
             key = (exp, str(setting), str(rep), str(fold), var["name"])
             if key in done:
                 continue
             tag = "|".join(key)
-            h = dict(cfg["hybrid"], lambda_phys=var["lambda_phys"])
+            h = dict(cfg["hybrid"], **{k: v for k, v in var.items() if k not in ("name", "experiments")})
             model = HybridPINN(h, pinn_cfg, init_state, log)
             model.transfer = transfer or {}
             info = model.fit(train, metrics, tag)

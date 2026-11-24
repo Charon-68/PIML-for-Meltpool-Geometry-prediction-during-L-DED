@@ -157,6 +157,24 @@ class HybridPINN:
         rd = (Q * Td - 1.0) / (Q * gz.abs().clamp_min(floor)) / dd.clamp_min(1e-6)
         return rw, rd[dmask]
 
+    def _melt_hinge(self, sp: "SourceParams", sources, boxes, gen):
+        """Hinge on the peak centreline surface temperature at random settings inside each machine's box."""
+        n, nx, margin = self.cfg["n_melt"], 48, self.cfg["melt_margin"]
+        terms = []
+        for src, box in boxes.items():
+            u = torch.rand(n, 3, generator=gen)
+            lu = lambda lo_hi, x: math.log(lo_hi[0]) + x * (math.log(lo_hi[1]) - math.log(lo_hi[0]))  # noqa: E731
+            P = torch.exp(lu(box["P_W"], u[:, 0]))
+            v = torch.exp(lu(box["v_mm_s"], u[:, 1])) * 1e-3
+            spot = torch.exp(lu(box.get("spot_d_mm", [1.0, 1.0]), u[:, 2])) * self.cfg["spot_d_to_sigma"] * 1e-3
+            idx = torch.full((n,), sources.index(src), dtype=torch.long)
+            sig, lpe, lq, lf = self._dimless(sp, idx, P, v, spot)
+            xi = torch.linspace(3.0, -12.0, nx)[None, :].expand(n, nx)
+            rep = lambda a: a[:, None].expand(n, nx)  # noqa: E731
+            Tpk = self.model.temperature(xi, torch.zeros(n, nx), torch.zeros(n, nx), rep(lpe), rep(lq), rep(lf)).amax(1)
+            terms.append(torch.relu(math.log(1.0 + margin) - torch.log(torch.exp(lq) * Tpk + 1e-12)) ** 2)
+        return torch.cat(terms).mean()
+
     def _data_collocation(self, sig, lpe, lq, lf, W, D, rows, gen):
         """Interior points around selected measured pools, with G precomputed at those (detached) Pe."""
         k = self.cfg["pde_points_per_row"]
@@ -189,8 +207,14 @@ class HybridPINN:
         lam = c["lambda_phys"]
         gen = torch.Generator().manual_seed(c["seed"])
         torch.manual_seed(c["seed"])
+        w_anchor, w_melt = c.get("w_anchor", 0.0), c.get("w_melt", 0.0)
         pool = make_pool(self.pc, c["pool_interior"], c["pool_surface"], self.pc["pool"]["seed"], _Quiet()) \
-            if lam > 0 else None
+            if (lam > 0 or w_anchor > 0) else None
+        anchor = copy.deepcopy(self.model).eval() if w_anchor > 0 else None  # frozen physics-only field
+        if anchor is not None:
+            for prm in anchor.parameters():
+                prm.requires_grad_(False)
+        boxes = {s: c["machine_boxes"][s] for s in sources if w_melt > 0 and s in c.get("machine_boxes", {})}
         sigma_surf = torch.tensor(self.pc["surface_loss_sigma_mm"] * 1e-3)
         opt = torch.optim.Adam([{"params": self.model.parameters(), "lr": c["lr_net"]},
                                 {"params": sp.parameters(), "lr": c["lr_src"]}])
@@ -204,7 +228,20 @@ class HybridPINN:
             else:
                 l_geo = (rw**2).mean() + ((rd**2).mean() if len(rd) else 0.0)
             loss = l_geo
-            l_pde = l_bc = l_pd = torch.tensor(0.0)
+            l_pde = l_bc = l_pd = l_anc = l_melt = torch.tensor(0.0)
+            if anchor is not None:  # keep the correction near the physics-only PINN across the parameter box
+                na = c["n_anchor"]
+                ai = torch.randint(len(pool["int"]["G"]), (na,), generator=gen)
+                lq_a, lf_a = sample_params(na, self.pc, gen)
+                Pa = pool["int"]
+                args_a = (Pa["xi"][ai], Pa["y"][ai], Pa["z"][ai], Pa["lpe"][ai], lq_a, lf_a)
+                with torch.no_grad():
+                    B0 = anchor.correction(*args_a)
+                l_anc = ((self.model.correction(*args_a) - B0) ** 2).mean()
+                loss = loss + w_anchor * l_anc
+            if boxes:  # every printed track melted: peak surface T >= (1 + margin) T_liq inside each machine box
+                l_melt = self._melt_hinge(sp, sources, boxes, gen)
+                loss = loss + w_melt * l_melt
             if lam > 0:
                 bi, bs = c["batch_interior"], c["batch_surface"]
                 ii = torch.randint(len(pool["int"]["G"]), (bi,), generator=gen)
@@ -228,6 +265,7 @@ class HybridPINN:
             opt.step()
             if metrics is not None and (step % c["log_every"] == 0 or step == 1):
                 metrics.write(dict(unit=tag, step=step, loss=loss.item(), geo=float(l_geo), pde=l_pde.item(),
+                                   anchor=l_anc.item(), melt=l_melt.item(),
                                    bc=float(l_bc), pde_data=float(l_pd), rw_rms=float(rw.pow(2).mean().sqrt()),
                                    wall_s=time.time() - t0, **{f"{s}_{k}": v for s, d in sp.as_dict().items()
                                                                for k, v in d.items() if v is not None}))

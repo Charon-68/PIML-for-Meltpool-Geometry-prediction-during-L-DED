@@ -1,0 +1,144 @@
+{
+  "data": "data/processed/tracks_v3.csv",
+  "material": "SS316L",
+  "target_source": "akhavan2023",
+  "aux_source": "feenstra2021",
+  "targets": [
+    "width_mm",
+    "height_mm",
+    "depth_mm"
+  ],
+  "seed": 0,
+  "mape_min_mm": 0.05,
+  "pinn_run": "runs/20261124-182055_pinn_v1",
+  "pinn_ckpt": "best.pt",
+  "learning_curve": {
+    "n_folds": 5,
+    "n_groups": [
+      3,
+      5,
+      10,
+      20,
+      40,
+      "all"
+    ],
+    "repeats": 3,
+    "run_sizes": [
+      5,
+      20,
+      "all"
+    ],
+    "run_repeats": 1
+  },
+  "cross_machine": {
+    "test_source": "feenstra2021",
+    "k_calib": [
+      0,
+      3,
+      10
+    ],
+    "repeats": 5,
+    "run_k": [
+      3,
+      10
+    ],
+    "run_repeats": 2
+  },
+  "variants": [
+    {
+      "name": "L2_hybrid_newton_reg",
+      "lambda_phys": 1.0,
+      "w_anchor": 0.3,
+      "w_melt": 1.0
+    },
+    {
+      "name": "L2_hybrid_newton_melt",
+      "lambda_phys": 1.0,
+      "w_melt": 1.0,
+      "experiments": [
+        "cross_machine"
+      ]
+    }
+  ],
+  "hybrid": {
+    "steps": 1500,
+    "lr_net": 0.0003,
+    "lr_src": 0.02,
+    "grad_clip": 1.0,
+    "seed": 0,
+    "log_every": 100,
+    "n_xi": 96,
+    "depth_min_mm": 0.02,
+    "spot_d_to_sigma": 0.25,
+    "h_width_floor_mm": 0.1,
+    "learn_sigma_sources": [
+      "akhavan2023"
+    ],
+    "learn_f": true,
+    "init": {
+      "eta": 0.4,
+      "sigma_mm": 0.4,
+      "f": 1.5
+    },
+    "bounds": {
+      "eta": [
+        0.02,
+        1.0
+      ],
+      "sigma_mm": [
+        0.1,
+        1.0
+      ],
+      "f": [
+        1.0,
+        4.0
+      ]
+    },
+    "pool_interior": 30000,
+    "pool_surface": 10000,
+    "batch_interior": 1024,
+    "batch_surface": 512,
+    "pde_rows_per_step": 16,
+    "pde_points_per_row": 32,
+    "span": 40.0,
+    "iters": 24,
+    "geo_loss": "newton",
+    "huber_delta": 0.3,
+    "newton_grad_floor": 1e-06,
+    "w_anchor": 0.0,
+    "w_melt": 0.0,
+    "n_anchor": 1024,
+    "n_melt": 64,
+    "melt_margin": 0.1,
+    "machine_boxes": {
+      "akhavan2023": {
+        "P_W": [
+          200,
+          500
+        ],
+        "v_mm_s": [
+          0.167,
+          16.7
+        ]
+      },
+      "feenstra2021": {
+        "P_W": [
+          400,
+          4000
+        ],
+        "v_mm_s": [
+          3.33,
+          33.3
+        ],
+        "spot_d_mm": [
+          1.0,
+          5.0
+        ]
+      }
+    }
+  },
+  "_notes": {
+    "geo_loss": "newton: isotherm residual converted to relative width/depth error via one Newton step (tests/test_hybrid.py); hybrid_v1 used log-temperature residuals and under-weighted width",
+    "regularisers": "w_anchor=0.3 (||B-B_v1||^2 over the parameter box), w_melt=1.0 (peak surface T >= 1.1 T_liq inside each machine's operating box, taken from its documented P/v/spot ranges - inputs only, no labels); fixed a priori, not tuned"
+  }
+}
