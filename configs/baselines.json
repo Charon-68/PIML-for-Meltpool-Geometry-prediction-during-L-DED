@@ -1,0 +1,20 @@
+{
+  "data": "data/processed/tracks_v3.csv",
+  "sources": ["akhavan2023", "feenstra2021"],
+  "targets": ["width_mm", "height_mm", "depth_mm"],
+  "n_folds": 5,
+  "seed": 0,
+  "log_eps_mm": 0.02,
+  "mape_min_mm": 0.05,
+  "physics": {
+    "material": "SS316L",
+    "melt_isotherm": "liquidus",
+    "T0_K": 298.15,
+    "spot_d_to_sigma": 0.25,
+    "fit_params": {"akhavan2023": ["eta", "sigma"], "feenstra2021": ["eta"]},
+    "init": {"eta": 0.4, "sigma_mm": 0.4},
+    "bounds": {"eta": [0.02, 1.0], "sigma_mm": [0.05, 2.0]},
+    "solver_iters": 30
+  },
+  "gbm": {"max_iter": 400, "learning_rate": 0.05, "max_leaf_nodes": 15, "min_samples_leaf": 10, "l2_regularization": 1.0}
+}
