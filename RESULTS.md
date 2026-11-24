@@ -133,3 +133,62 @@ k = number of Feenstra 316L parameter sets added for calibration; 5 draws per k.
 3. **Height needs its own physics.** At minimum: catchment efficiency, a bead-shape model and the wire-feed mass balance (simpler for wire, where catchment ≈ 1).
 4. **Lab DOE:** plan for at least 20 distinct parameter sets, which is where physics + correction peaked. Repeat a few to measure our own noise floor. If possible, add a second alloy on the Meltio, since same-machine data helped the most.
 5. **The extrapolation results show that no current model is trustworthy at the high-energy corner.** That is the main target for the PDE-based model.
+
+## data_eff_pinn_v2 (2026-11-24): thermal PINN v1 vs Eagar–Tsai and GBMs
+
+- **Run:** `runs/20261124-191703_data_eff_pinn_v2`
+- **Code:** commit `2aa1d10`
+- **PINN:** `runs/20261124-182055_pinn_v1` (best.pt, step 20k)
+- **Config:** `configs/data_efficiency_pinn.json`
+- **Splits and draws:** same as data_eff_v2.
+- **Size:** 95 units, all completed.
+- **Invalid earlier run:** `data_eff_pinn_v1`. A fit-cache collision made `L0_pinn_f1` reuse Eagar–Tsai's fitted parameters (see `INVALID.txt` there).
+- **Changes from data_eff_v2:**
+  - σ is now bounded to [0.1, 1.0] mm.
+  - The mass-balance height floors predicted width at 0.1 mm.
+  - Eagar–Tsai numbers therefore differ slightly from data_eff_v2.
+
+### Models compared
+
+- **`L0_pinn`:** η, σ (Akhavan) and the liquid-conductivity factor f, fitted to geometry, with widths and depths read from the PINN table.
+- **`L0_pinn_f1`:** f fixed at 1.
+- **`*_corrected`:** the matching physics model plus the ridge correction in log(P, v, feed).
+- Docs: `docs/PINN.md`.
+
+### Selected MAE (mm), SS316L
+
+| Experiment | Target | Eagar–Tsai | PINN f=1 | PINN | ET + corr | PINN + corr | GBM 316L | GBM + aux |
+|---|---|---|---|---|---|---|---|---|
+| learning curve, N = 3 | depth | **0.129** | 0.132 | 0.132 | 0.215 | 0.191 | 0.215 | 0.209 |
+| learning curve, N = 20 | depth | 0.125 | 0.130 | 0.124 | 0.083 | **0.073** | 0.126 | 0.142 |
+| learning curve, N = 40 | depth | 0.129 | 0.131 | 0.125 | 0.094 | **0.076** | 0.097 | 0.096 |
+| learning curve, all | depth | 0.129 | 0.130 | 0.124 | 0.086 | 0.070 | **0.063** | 0.065 |
+| learning curve, N = 20 | width | 0.184 | 0.182 | 0.185 | **0.153** | 0.166 | 0.170 | 0.160 |
+| extrapolation, low E | depth | 0.146 | 0.130 | 0.138 | 0.070 | **0.063** | 0.112 | 0.102 |
+| extrapolation, high feed | depth | 0.174 | 0.174 | 0.173 | 0.140 | **0.111** | 0.136 | 0.118 |
+| extrapolation, high E | width | 0.196 | 0.187 | **0.178** | 0.206 | 0.221 | 0.229 | 0.279 |
+| new machine, k = 10 | width | 0.496 | 0.433 | 0.419 | 1.149 | 1.186 | 0.344 | **0.244** |
+| new machine, k = 3 | depth | 0.189 | 0.212 | 0.224 | 0.604 | 0.570 | 0.300 | **0.111** |
+
+### What this says (honestly)
+
+1. **Once η is fitted, the physics-only PINN predicts almost the same geometry as Eagar–Tsai** (within about ±0.01 mm almost everywhere).
+   - The temperature-dependent properties and latent heat do change the field: pools come out 4–10% larger at fixed η (see docs/PINN.md).
+   - The single fitted absorptivity absorbs most of that change.
+   - The ~0.13 mm depth gap between physics-only models and the 0.04 mm noise floor is therefore **not caused by** constant properties. Its likely causes are what both models leave out: mass addition and the powder heat sink, melt-pool flow (pool shape), and the beam/powder interaction.
+2. **The PINN does help as the backbone of a corrected model.**
+   - Learning curve: PINN + correction is the best depth model from N = 10 to N = 40 parameter sets (0.073–0.081 mm vs 0.083–0.094 for ET + correction and 0.097–0.159 for GBMs).
+   - Extrapolation: it is best on the low-energy and high-feed depth splits.
+   - It still loses to GBMs with all data (0.070 vs 0.063).
+3. **On a new machine, same-machine data beats all of the physics.** GBM + Feenstra's other alloys stays the best model. Physics models improve on width over Eagar–Tsai (0.42 vs 0.50 at k = 10) but not on depth.
+4. **The liquid-conductivity factor f is poorly identified by width and depth alone.** Its fitted values span the whole [1, 4] range across folds. Some Akhavan fits that hit the σ = 0.1 mm bound also query off the PINN table's low-Pe edge, with up to 224 clipped rows in one fit (logged in `physics_params.jsonl`).
+5. **Height is still poor for every physics model.** The mass-balance height is the weak link.
+
+### Next for the PINN (v2 candidates)
+
+- **Data-informed PINN:** train the field on geometry data together with the PDE (the L_geo + λ·L_PDE objective in the proposal). Let the data shape the correction where the physics is incomplete, rather than calibrating a pure-physics table.
+- **Physics that is actually missing:**
+  - powder/wire mass addition and its heat sink (an energy term proportional to feed rate);
+  - anisotropic liquid conductivity, which produces wider, shallower pools from flow;
+  - a bead-shape model for height.
+- **Multi-material conditioning** (FiLM on property vectors) so IN625 and Hastelloy X data can train the physics too, plus a defect head.
