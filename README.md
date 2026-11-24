@@ -32,7 +32,7 @@
 
 ## ⚡ At a glance
 
-| | |
+| | In one line |
 |:--|:--|
 | **🎯 Problem** | Melt-pool geometry decides whether an L-DED part is sound (lack of fusion, dilution, porosity), but finding a process window costs dozens of printed, sectioned and measured tracks per machine, alloy and spool. |
 | **💡 Idea** | Put the physics into the loss: a neural network that must satisfy the heat equation *and* pass its melting-point surface through the measured pool edge. |
