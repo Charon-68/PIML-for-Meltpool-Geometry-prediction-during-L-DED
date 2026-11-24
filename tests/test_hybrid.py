@@ -40,3 +40,19 @@ def test_newton_residual_zero_on_exact_isotherm():
     w, d, _ = melt_pool_table(hp.model, lpe, lq, lf, iters=40)
     rw, rd = hp._iso_residuals(torch.ones(1), lpe, lq, lf, w, d, torch.ones(1, dtype=torch.bool), torch.zeros(1, dtype=torch.long))
     assert rw.abs().item() < 2e-3 and rd.abs().item() < 2e-3, (rw, rd)
+
+
+def test_eta_offset_is_per_source_material_and_zero_initialised():
+    from pinn_ded.pinn.hybrid import SourceParams
+    b = dict(eta=[0.02, 1.0], sigma_mm=[0.1, 1.0], f=[1.0, 4.0])
+    init = dict(eta=0.4, sigma_mm=0.4, f=1.5)
+    sp = SourceParams(["a", "b"], {"a": False, "b": False}, init, b, True, n_mat=3, offset_max=1.0,
+                      mat_names=["m0", "m1", "m2"])
+    idx, mid = torch.tensor([0, 1, 1]), torch.tensor([2, 0, 2])
+    assert torch.allclose(sp.eta(idx, mid), sp.eta(idx))  # zero offset -> base eta
+    with torch.no_grad():
+        sp.r_off[1, 2] = 0.5
+    e = sp.eta(idx, mid)
+    assert torch.allclose(e[:2], sp.eta(idx)[:2])
+    assert torch.isclose(e[2], sp.eta(idx)[2] * math.exp(math.tanh(0.5)))
+    assert set(sp.as_dict()["b"]["eta_log_offset"]) == {"m2"}

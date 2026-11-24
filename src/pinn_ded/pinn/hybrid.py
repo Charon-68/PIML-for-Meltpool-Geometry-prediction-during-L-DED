@@ -38,7 +38,8 @@ def _logit(p: float) -> float:
 class SourceParams(nn.Module):
     """Bounded per-source physical parameters."""
 
-    def __init__(self, sources: list[str], learn_sigma: dict[str, bool], init: dict, bounds: dict, learn_f: bool):
+    def __init__(self, sources: list[str], learn_sigma: dict[str, bool], init: dict, bounds: dict, learn_f: bool,
+                 n_mat: int = 1, offset_max: float = 0.0, mat_names: list[str] | None = None):
         super().__init__()
         self.sources = list(sources)
         self.learn_sigma = learn_sigma
@@ -53,13 +54,25 @@ class SourceParams(nn.Module):
         self.r_eta = raw("eta", init["eta"])
         self.r_sigma = raw("sigma_mm", init["sigma_mm"])
         self.r_f = raw("f", init["f"]) if learn_f else None
+        # optional per-(source, material) log-eta offset, bounded by offset_max * tanh; zero-initialised
+        self.offset_max, self.mat_names = offset_max, mat_names or [str(i) for i in range(n_mat)]
+        self.r_off = nn.Parameter(torch.zeros(n, n_mat)) if offset_max > 0 else None
 
     def _val(self, name, r, idx):
         lo, hi = self.b[name]
         return lo + (hi - lo) * torch.sigmoid(r[idx])
 
-    def eta(self, idx):
-        return self._val("eta", self.r_eta, idx)
+    def log_offset(self, idx=None, mid=None):
+        """log-eta offset for (source idx, material mid); all offsets when idx is None."""
+        if self.r_off is None:
+            return torch.zeros(()) if idx is None else torch.zeros(len(idx))
+        off = self.offset_max * torch.tanh(self.r_off)
+        return off if idx is None else off[idx, mid]
+
+    def eta(self, idx, mid=None):
+        """Base (machine) eta; times exp(offset) for material mid when given."""
+        base = self._val("eta", self.r_eta, idx)
+        return base if (mid is None or self.r_off is None) else base * torch.exp(self.log_offset(idx, mid))
 
     def f(self, idx):
         if not self.learn_f:
@@ -78,9 +91,15 @@ class SourceParams(nn.Module):
         with torch.no_grad():
             e, f = self.eta(idx), self.f(idx)
             s = self._val("sigma_mm", self.r_sigma, idx)
-        return {src: dict(eta=float(e[i]), f=float(f[i]),
-                          sigma_mm=float(s[i]) if self.learn_sigma[src] else None)
-                for i, src in enumerate(self.sources)}
+            off = self.log_offset() if self.r_off is not None else None
+        out = {src: dict(eta=float(e[i]), f=float(f[i]),
+                         sigma_mm=float(s[i]) if self.learn_sigma[src] else None)
+               for i, src in enumerate(self.sources)}
+        if off is not None:
+            for i, src in enumerate(self.sources):
+                out[src]["eta_log_offset"] = {m: round(float(off[i, j]), 4) for j, m in enumerate(self.mat_names)
+                                              if float(off[i, j]) != 0.0}
+        return out
 
 
 def aggregate(df: pd.DataFrame) -> pd.DataFrame:
@@ -128,7 +147,7 @@ class HybridPINN:
         b = self.bank
         sig = sp.sigma_m(idx, spot_sigma)
         lpe = torch.log(v * sig / self.alpha0[mid])
-        lq = torch.log(sp.eta(idx) * P / (b.k0[mid] * sig * b.dTm[mid]))
+        lq = torch.log(sp.eta(idx, mid) * P / (b.k0[mid] * sig * b.dTm[mid]))
         lf = torch.log(sp.f(idx))
         return sig, lpe, lq, lf
 
@@ -235,8 +254,10 @@ class HybridPINN:
         g = g[g.w.notna() & (g.w > 0)].reset_index(drop=True)
         sources = sorted(g.source.unique())
         n_groups = g.source.value_counts().to_dict()
+        eo = c.get("eta_offset")
         sp = SourceParams(sources, {s: s in c["learn_sigma_sources"] for s in sources}, c["init"], c["bounds"],
-                          c["learn_f"])
+                          c["learn_f"], n_mat=len(self.bank.names), offset_max=eo["max"] if eo else 0.0,
+                          mat_names=list(self.bank.names))
         idx, P, v, spot_sigma, mid = self._tensors(g, sources)
         self._src_mats = {s: torch.tensor(sorted(set(mid[torch.tensor((g.source == s).values)].tolist())))
                           for s in sources}
@@ -311,6 +332,10 @@ class HybridPINN:
                 z = (torch.log(sp.eta(ar)) - math.log(eta_prior["mu"])) / eta_prior["s"]
                 l_prior = eta_prior["strength"] * eta_prior["noise"] ** 2 * (z**2).sum() / (2 * len(g))
                 loss = loss + l_prior
+            l_off = torch.tensor(0.0)
+            if eo:  # Gaussian prior on the per-(machine, alloy) log-eta offsets, worth `strength` tracks
+                l_off = eo["strength"] * eo["noise"] ** 2 * ((sp.log_offset() / eo["s"]) ** 2).sum() / (2 * len(g))
+                loss = loss + l_off
             if lam > 0:
                 bi, bs = c["batch_interior"], c["batch_surface"]
                 ii = torch.randint(len(pool["int"]["G"]), (bi,), generator=gen)
@@ -338,7 +363,7 @@ class HybridPINN:
             if metrics is not None and (step % c["log_every"] == 0 or step == 1):
                 metrics.write(dict(unit=tag, step=step, loss=loss.item(), geo=float(l_geo), pde=l_pde.item(),
                                    lr_scale=opt.param_groups[0]["lr"] / c["lr_net"],
-                                   anchor=l_anc.item(), melt=l_melt.item(), eta_prior=l_prior.item(),
+                                   anchor=l_anc.item(), melt=l_melt.item(), eta_prior=l_prior.item(), eta_off_prior=l_off.item(),
                                    bc=float(l_bc), pde_data=float(l_pd), rw_rms=float(rw.pow(2).mean().sqrt()),
                                    wall_s=time.time() - t0, **{f"{s}_{k}": v for s, d in sp.as_dict().items()
                                                                for k, v in d.items() if v is not None}))
@@ -371,7 +396,7 @@ class HybridPINN:
                           sp.sigma_m(idx, spot_sigma), spot_sigma)
         b = self.bank
         lpe = torch.log(v * sig / self.alpha0[mid])
-        lq = torch.log(sp.eta(idx) * P / (b.k0[mid] * sig * b.dTm[mid]))
+        lq = torch.log(sp.eta(idx, mid) * P / (b.k0[mid] * sig * b.dTm[mid]))
         lf = torch.log(sp.f(idx))
         self.model.eval()
         w, d, _ = melt_pool_table(self.model, lpe, lq, lf, span=self.cfg["span"], iters=self.cfg["iters"],
