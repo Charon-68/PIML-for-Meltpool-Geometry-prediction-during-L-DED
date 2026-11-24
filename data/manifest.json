@@ -1,0 +1,64 @@
+{
+  "created_utc": "2026-11-24T11:09:35+00:00",
+  "sources": {
+    "akhavan2023": {
+      "files": [
+        {
+          "path": "akhavan2023/DataBase_Building_V2.py",
+          "bytes": 34987,
+          "sha256": "7c0397e881a6f3886bda5f627f1535f0237d6fba6a89e1f0cca2d304540cedda"
+        },
+        {
+          "path": "akhavan2023/Final_total_measurement.xlsx",
+          "bytes": 91619,
+          "sha256": "137f5b72fb6c94d39d4f8069aa079855443e80c139daefb8945ede3e27920a5c"
+        }
+      ],
+      "bulk_folders": []
+    },
+    "feenstra2021": {
+      "files": [
+        {
+          "path": "feenstra2021/Raw Data/ANN Raw Data.xlsx",
+          "bytes": 107834,
+          "sha256": "4cd311d2a3b63ef7a06e7c34975bed6415556556a19c756ecadbfe3a461f609d"
+        }
+      ],
+      "bulk_folders": [
+        {
+          "path": "feenstra2021/Raw Data/Hastelloy X Images",
+          "n_files": 123,
+          "total_bytes": 183838047,
+          "listing_sha256": "c01597ffceb1f8ac8826c576e2a185fa5b5b8b438ceb116bb8d6b3ed8ea982a6"
+        },
+        {
+          "path": "feenstra2021/Raw Data/Inconel 625 Images",
+          "n_files": 106,
+          "total_bytes": 194903849,
+          "listing_sha256": "1d0bb88de7fb6da58b585dbd8e14852604b2c342e5adcfdb0c5ebb9f7e109610"
+        },
+        {
+          "path": "feenstra2021/Raw Data/SS316L Images",
+          "n_files": 85,
+          "total_bytes": 165605904,
+          "listing_sha256": "1ad579430dbf7a7de3334e3c3274d84a731a6d50a73d323adb7c788d7837e3b1"
+        }
+      ]
+    },
+    "meltpoolnet": {
+      "files": [
+        {
+          "path": "meltpoolnet/meltpoolnet_classification.csv",
+          "bytes": 239371,
+          "sha256": "5c2a2a719af790acd5f948f7f17c22c806b41f48283ca31e7cdf439c63a2bf80"
+        },
+        {
+          "path": "meltpoolnet/meltpoolnet_regression.csv",
+          "bytes": 362459,
+          "sha256": "197b111bcb3c531d38c8dd7ea0d4e1f78c8b6b03e0fd900a5505c2b18414a4f6"
+        }
+      ],
+      "bulk_folders": []
+    }
+  }
+}

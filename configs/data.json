@@ -1,0 +1,9 @@
+{
+  "version": "v2",
+  "sources": {
+    "akhavan2023": "data/raw/akhavan2023/Final_total_measurement.xlsx",
+    "feenstra2021": "data/raw/feenstra2021/Raw Data/ANN Raw Data.xlsx",
+    "meltpoolnet": "data/raw/meltpoolnet/meltpoolnet_regression.csv"
+  },
+  "out_dir": "data/processed"
+}

@@ -1,0 +1,8 @@
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+runs/
+# raw data stays local (large / third-party licences); provenance is in data/manifest.json
+data/raw/
+data/interim/

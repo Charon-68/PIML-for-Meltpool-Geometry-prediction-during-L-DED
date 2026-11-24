@@ -1,0 +1,17 @@
+{
+  "material": "SS316L",
+  "units": "SI: T in K, k W/(m K), cp J/(kg K), rho kg/m^3, L J/kg",
+  "solid_fits": {
+    "k": {"poly_in_T": [6.308, 0.02716, -7.301e-6], "uncertainty": "+/-10%", "R2": 0.9960},
+    "cp": {"poly_in_T": [428.46, 0.1816], "uncertainty": "+/-5%", "R2": 0.9926},
+    "rho": {"poly_in_T": [8089.4, -0.4297, -4.454e-5], "uncertainty": "+/-3%", "R2": 0.9995},
+    "valid_T_K": [298.15, 1573.15],
+    "poly_convention": "c0 + c1*T + c2*T^2",
+    "source": "Curve fits of Mills (2002, NPL) data, as published in ANL Cardinal ThermalSS316Properties docs: https://cardinal.cels.anl.gov/source/solidproperties/ThermalSS316Properties.html (verified 2026-11-24)"
+  },
+  "T_solidus_K": {"value": 1658.0, "status": "to_verify", "note": "1658 K (1385 C) is widely used in AM modelling; MakeItFrom gives 1653 K. Check Mills 2002 / Kim 1975 (ANL-75-55)."},
+  "T_liquidus_K": {"value": 1723.0, "status": "to_verify", "note": "1723 K (1450 C) widely used; MakeItFrom gives 1673 K. Check Mills 2002 / Kim 1975."},
+  "latent_heat_J_kg": {"value": 260000.0, "status": "source_value", "note": "Feenstra et al. 2021 dataset column 'Latent Heat of Fusion (J/g)' = 260 for SS 316L; MakeItFrom gives 290 J/g."},
+  "liquid": {"status": "todo", "note": "Above T_liquidus, hold k and cp at their T_liquidus values (common simplification) until liquid data from Kim 1975 (ANL-75-55, free on OSTI) are transcribed."},
+  "absorptivity": {"status": "learned", "note": "eta is a learnable parameter per material-process in the PINN; Feenstra reports 0.68 for 316L (Trumpf, ~1 um) as a prior."}
+}
