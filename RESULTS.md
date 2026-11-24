@@ -337,3 +337,62 @@ The anchor does most of the work.
 - **Shrink the hinge region** to the energy range where tracks are known to have formed: the observed successful-deposit envelope, e.g. a minimum ΔH/h_s.
 - **Add an η prior,** e.g. a log-normal around 0.3, and fix f = 1 when fewer than about 5 calibration sets are available.
 - **Meltio plan:** collect at least 10 calibration parameter sets rather than 3, because k = 10 is where the hybrid becomes reliable.
+
+## hybrid_v4 (2026-11-24): melting envelope + η prior + f fixed for sparse sources
+
+- **Run:** `runs/20261124-215019_hybrid_v4`
+- **Code:** commit `e92ee1f`
+- **Config:** `configs/hybrid_v4.json`
+- **Size:** 23 matched units, all completed.
+- **Changes from v3:**
+  - The melting hinge only samples settings with ψ = P/√(v·d³) ≥ the weakest successful training track of that source.
+  - Log-normal η prior (μ 0.3, s 0.5), weighted as about 2 tracks.
+  - f is held at 1 when a source has fewer than 5 training sets.
+  - All settings were fixed in advance.
+
+### MAE (mm), matched units
+
+| Experiment | Target | Calibrated PINN | PINN + ridge | Hybrid v1 | Hybrid v3 | **Hybrid v4** | GBM 316L | GBM + aux |
+|---|---|---|---|---|---|---|---|---|
+| new machine, k = 3 | depth | 0.275 | 0.699 | 0.298 | 0.740 | 0.270 | 0.303 | **0.125** |
+| new machine, k = 3 | width | 0.437 | 1.328 | 0.276 | 0.766 | 0.335 | 0.646 | **0.269** |
+| new machine, k = 10 | depth | 0.205 | 0.429 | 0.170 | 0.198 | 0.170 | 0.183 | **0.097** |
+| new machine, k = 10 | width | 0.546 | 1.280 | 0.458 | 0.401 | 0.550 | 0.355 | **0.241** |
+| new machine, k = 10 | height | 0.595 | 9.257 | 1.054 | 0.276 | 1.027 | 0.175 | **0.127** |
+| learning curve, all | depth | 0.124 | 0.070 | 0.103 | 0.089 | 0.087 | **0.063** | 0.065 |
+| learning curve, N = 5 | width | 0.200 | 0.247 | 0.208 | 0.193 | **0.191** | 0.225 | 0.208 |
+| extrapolation, low feed | depth | 0.098 | 0.071 | 0.110 | 0.057 | 0.161 | 0.055 | **0.048** |
+| extrapolation, low feed | width | 0.297 | 0.124 | 0.077 | 0.174 | 0.083 | 0.119 | **0.070** |
+
+### What this says
+
+1. **The k = 3 failure is fixed.**
+   - Feenstra η is now 0.20 / 0.25 in the two draws, against 0.59 in v3's bad draw.
+   - k = 3 depth is 0.270, the best physics-based value. Width is 0.335.
+   - Neither draw is catastrophic: depth 0.18 / 0.36, width 0.47 / 0.20.
+2. **It costs some accuracy elsewhere.**
+   - At k = 10 (f learned again), width (0.550) and mass-balance height (1.027) are worse than v3 (0.401 / 0.276).
+   - Low-feed depth is worse (0.161 vs 0.057).
+   - The no-melt rate on the new machine is 4.6% (v3: 0.3%), because the hinge now covers less of the parameter box.
+3. **No hybrid variant is uniformly best,** and none beats the GBM that sees other alloys from the same machine.
+
+| Variant | Strength |
+|---|---|
+| v4 | Most robust with very few calibration tracks |
+| v3 | Most accurate at k = 10 |
+| v2/v3 | Best in-distribution low-feed depth |
+
+### Caveat on model selection
+
+v1 → v4 were each designed after looking at the previous variant's matched-unit test results. The choice among them is therefore optimistically biased on these units. **The Meltio SS316L tracks must stay completely unseen** until one configuration is frozen. The current recommendation for few-track Meltio calibration is **v4**.
+
+### Status of the PINN line
+
+The data-informed PINN works and is physically well-behaved:
+- the physics term is essential;
+- the anchor prevents collapse;
+- the prior handles very few tracks.
+
+Its clearest advantage is a stable physics-based geometry model that calibrates from 3–10 tracks on a new machine. Remaining gaps:
+- **Height:** the mass balance is the weakest output.
+- **Same-machine multi-alloy data** beats every physics model. That argues for multi-material conditioning as the next PINN step.
