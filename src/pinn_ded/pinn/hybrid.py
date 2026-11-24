@@ -272,7 +272,13 @@ class HybridPINN:
         t0 = time.time()
         for step in range(1, c["steps"] + 1):
             sig, lpe, lq, lf = self._dimless(sp, idx, P, v, spot_sigma, mid)
-            rw, rd = self._iso_residuals(sig, lpe, lq, lf, W, D, dmask, mid)
+            gb = c.get("geo_batch")
+            if gb and gb < len(g):  # minibatch of parameter sets for the isotherm loss (stochastic, unbiased)
+                bsel = torch.randperm(len(g), generator=gen)[:gb]
+                rw, rd = self._iso_residuals(sig[bsel], lpe[bsel], lq[bsel], lf[bsel], W[bsel], D[bsel], dmask[bsel],
+                                             mid[bsel])
+            else:
+                rw, rd = self._iso_residuals(sig, lpe, lq, lf, W, D, dmask, mid)
             if c.get("geo_loss", "logT") == "newton":  # Huber: Newton steps far from the edge are only a direction
                 hub = lambda r: torch.nn.functional.huber_loss(r, torch.zeros_like(r), delta=c["huber_delta"])  # noqa: E731
                 l_geo = hub(rw) + (hub(rd) if len(rd) else 0.0)

@@ -134,13 +134,15 @@
       "s": 0.5,
       "noise": 0.08,
       "strength": 2.0
-    }
+    },
+    "geo_batch": 96
   },
   "_notes": {
     "geo_loss": "newton: isotherm residual converted to relative width/depth error via one Newton step (tests/test_hybrid.py); hybrid_v1 used log-temperature residuals and under-weighted width",
     "regularisers": "w_anchor=0.3 (||B-B_v1||^2 over the parameter box), w_melt=1.0 (peak surface T >= 1.1 T_liq inside each machine's operating box, taken from its documented P/v/spot ranges - inputs only, no labels); fixed a priori, not tuned",
     "v4": "melting hinge restricted to psi=P/sqrt(v d^3) >= min over the source's successful training tracks; log-normal eta prior (mu 0.3, s 0.5) worth 2 tracks at 8% noise; f fixed to 1 for sources with <5 training sets. Fixed a priori.",
-    "mm": "multi-material PINN (SS316L, IN625, HastelloyX); eta shared per machine across alloys; auxiliary data in training as for L1_gbm_aux (all Feenstra in learning-curve/extrapolation units; Feenstra IN625+HastelloyX only in cross-machine units); k=0 now possible because Feenstra's eta is learned from its other alloys"
+    "mm": "multi-material PINN (SS316L, IN625, HastelloyX); eta shared per machine across alloys; auxiliary data in training as for L1_gbm_aux (all Feenstra in learning-curve/extrapolation units; Feenstra IN625+HastelloyX only in cross-machine units); k=0 now possible because Feenstra's eta is learned from its other alloys",
+    "geo_batch": "isotherm loss on a random minibatch of 96 parameter sets per step (aux alloys make full batch ~4x slower)"
   },
   "aux_in_training": true
 }
