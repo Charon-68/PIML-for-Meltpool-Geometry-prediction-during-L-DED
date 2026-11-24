@@ -448,3 +448,58 @@ MAE in mm on matched units (`compare_matched.py`, 23 units shared with v4, v3 an
 ### Caveat on model selection
 
 The same caveat as v1–v4 applies. A fix for the instability, such as a learning-rate decay, would be chosen after seeing these units, so it is biased the same way.
+
+## hybrid_mm_v2 — multi-material hybrid with learning-rate decay
+
+- **Run:** `runs/20261125-001116_hybrid_mm_v2` at commit `6737e6a`.
+- **Change from hybrid_mm_v1:** both learning-rate groups decay on a cosine schedule to 5% over the 1,500 steps. Everything else is identical, on the same 24 units plus k = 0.
+
+**The divergence is gone.**
+- The largest training loss after step 1,000 is 0.24 in any unit. In v1 it reached 1.21.
+- Final-step loss is within 1.25× of step 1,400 in every unit.
+- No unit predicts a no-melt pool.
+- Fitted parameters across the 24 units:
+  - Feenstra η 0.171–0.192;
+  - Akhavan η 0.38–0.47;
+  - liquid-conductivity factor f about 1.1–2.9.
+
+MAE in mm on matched units (23 shared with v1, v4 and data_eff_pinn_v2; k = 0 against data_eff_pinn_v2):
+
+| Unit | Target | ET | hybrid v4 | mm v1 | **mm v2** | GBM target | GBM + aux |
+|---|---|---|---|---|---|---|---|
+| new machine, k = 0 | depth | 0.685 | – | 0.164 | 0.154 | 0.403 | **0.138** |
+| new machine, k = 0 | width | 0.575 | – | 0.674 | 0.589 | 1.165 | **0.299** |
+| new machine, k = 0 | height | 0.565 | – | 0.270 | 0.279 | 0.228 | **0.177** |
+| new machine, k = 3 | depth | 0.228 | 0.270 | 0.155 | 0.153 | 0.303 | **0.125** |
+| new machine, k = 3 | width | 0.500 | 0.335 | 0.374 | 0.513 | 0.646 | **0.269** |
+| new machine, k = 3 | height | 0.376 | 0.610 | 0.237 | 0.258 | 0.240 | **0.143** |
+| new machine, k = 10 | depth | 0.174 | 0.170 | 0.158 | 0.162 | 0.183 | **0.097** |
+| new machine, k = 10 | width | 0.637 | 0.550 | 0.541 | 0.601 | 0.355 | **0.241** |
+| new machine, k = 10 | height | 0.369 | 1.027 | 0.262 | 0.271 | 0.175 | **0.127** |
+| learning curve, all | width | 0.186 | 0.196 | 0.686 | 0.185 | 0.096 | 0.096 |
+| learning curve, all | height | 0.276 | 0.285 | 0.228 | 0.237 | 0.096 | 0.089 |
+| extrapolation, high feed | width | 0.208 | 0.347 | 1.216 | 0.343 | 0.183 | 0.142 |
+| extrapolation, high feed | depth | 0.174 | 0.204 | 0.282 | 0.156 | 0.136 | 0.118 |
+
+### What this says
+
+1. **Same-machine results are stable now.** On every learning-curve and extrapolation unit, v2 is close to or better than v4. Taking those units together, it is the best physics-based variant so far.
+2. **On the new machine, depth and height are best among the physics models,** about the same as v1: k = 3 depth 0.153 against v4's 0.270.
+3. **New-machine width is consistently too narrow.**
+   - The median predicted-to-true width ratio is 0.73–0.82 in every cross-machine unit, at k = 0, 3 and 10 alike.
+   - The 3 or 10 316L calibration tracks hardly move the solution. Feenstra's η is shared across alloys and set mostly by about 400 IN625 and Hastelloy X parameter sets.
+   - So the model fits those alloys' depth well, but carries a 316L width bias it cannot correct.
+   - v1's better k = 3 width (0.374) came from fits that had not converged; v2 converges to the biased answer.
+4. **GBM + aux is still best** in every new-machine cell.
+
+### Implication for Meltio calibration
+
+Shared-η multi-material training is the right choice when there are no or almost no target-alloy tracks: it gives the best physics-based depth and height. As built, though, a few same-alloy calibration tracks barely change it, which is a problem for width.
+
+Possible fixes, both not yet run:
+- give calibration tracks of the target alloy extra weight;
+- add a small per-(machine, alloy) η offset with a prior that pulls it toward zero.
+
+### Caveat on model selection
+
+The learning-rate decay was chosen after seeing hybrid_mm_v1's units. It was motivated by the training-loss divergence, but the same optimism caveat as v1–v4 applies, and the Meltio tracks stay unseen.
