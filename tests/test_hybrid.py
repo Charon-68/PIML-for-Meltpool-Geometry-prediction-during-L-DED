@@ -56,3 +56,16 @@ def test_eta_offset_is_per_source_material_and_zero_initialised():
     assert torch.allclose(e[:2], sp.eta(idx)[:2])
     assert torch.isclose(e[2], sp.eta(idx)[2] * math.exp(math.tanh(0.5)))
     assert set(sp.as_dict()["b"]["eta_log_offset"]) == {"m2"}
+
+
+def test_eta_offset_centred_over_present_alloys():
+    from pinn_ded.pinn.hybrid import SourceParams
+    b = dict(eta=[0.02, 1.0], sigma_mm=[0.1, 1.0], f=[1.0, 4.0])
+    sp = SourceParams(["a", "b"], {"a": False, "b": False}, dict(eta=0.4, sigma_mm=0.4, f=1.5), b, True,
+                      n_mat=3, offset_max=1.0)
+    sp.present = torch.tensor([[True, False, False], [True, True, False]])
+    with torch.no_grad():
+        sp.r_off.copy_(torch.tensor([[0.7, 0.3, 0.2], [0.4, -0.2, 0.9]]))
+    off = sp.log_offset()
+    assert torch.all(off[0] == 0)  # single-alloy source: no offset
+    assert abs(float(off[1, :2].sum())) < 1e-6 and off[1, 2] == 0  # centred; absent alloy -> source mean

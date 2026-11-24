@@ -67,6 +67,10 @@ class SourceParams(nn.Module):
         if self.r_off is None:
             return torch.zeros(()) if idx is None else torch.zeros(len(idx))
         off = self.offset_max * torch.tanh(self.r_off)
+        pres = getattr(self, "present", None)  # (n_src, n_mat) bool: alloys with training data on that source
+        if pres is not None:  # centre over present alloys -> identifiable against the source eta; absent alloys
+            pf = pres.float()  # get offset 0 (the source mean), single-alloy sources get no offset at all
+            off = (off - (off * pf).sum(1, keepdim=True) / pf.sum(1, keepdim=True).clamp_min(1)) * pf
         return off if idx is None else off[idx, mid]
 
     def eta(self, idx, mid=None):
@@ -276,6 +280,9 @@ class HybridPINN:
             for prm in anchor.parameters():
                 prm.requires_grad_(False)
         boxes = {s: c["machine_boxes"][s] for s in sources if w_melt > 0 and s in c.get("machine_boxes", {})}
+        if sp.r_off is not None:
+            sp.present = torch.zeros(len(sources), n_mat, dtype=torch.bool)
+            sp.present[idx, mid] = True
         if c["learn_f"]:
             sp.f_fixed = torch.tensor([n_groups.get(s, 0) < c.get("f_min_groups", 0) for s in sources])
         # melting envelope: only require melting at settings at least as energetic as the weakest successful

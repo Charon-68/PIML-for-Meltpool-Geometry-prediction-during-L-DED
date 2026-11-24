@@ -503,3 +503,27 @@ Possible fixes, both not yet run:
 ### Caveat on model selection
 
 The learning-rate decay was chosen after seeing hybrid_mm_v1's units. It was motivated by the training-loss divergence, but the same optimism caveat as v1–v4 applies, and the Meltio tracks stay unseen.
+
+## hybrid_mm_v3 — per-(machine, alloy) η offset (identifiability bug)
+
+- **Run:** `runs/20261125-010755_hybrid_mm_v3` at commit `d340350`.
+- **Change from v2:** a per-(machine, alloy) log-η offset with a Gaussian prior (s = 0.2, worth 2 tracks).
+- **Training:** stable. The largest loss after step 1,000 is 0.27.
+
+**The offsets are not identifiable against the machine η.** Their sum with the base is fixed by the data, but the split is not. Both priors are worth only about 2 tracks against hundreds of parameter sets, so Adam's per-parameter dynamics decided the split.
+
+- **Feenstra:** base η drifted to about 0.265, and every alloy offset went to about −0.4 to −0.55. Effective η stayed about 0.16–0.17, as in v2.
+- **At k = 0,** the 316L tracks have no offset and so get the inflated base η:
+  - width MAE 0.280, the best physics value and on par with GBM + aux (0.299);
+  - but this is an artifact: depth is over-predicted 1.6× (MAE 0.254 vs 0.154 in v2).
+- **At k = 3,** the 316L offset moved (−0.26 and −0.09):
+  - width 0.241, the best of any model including GBM + aux at 0.269;
+  - depth 0.179.
+- **At k = 10,** the offset went back to about −0.41 / −0.52 and width was 0.562.
+- **Akhavan (single alloy):** the offset is fully redundant with η. In one unit (learning curve N = 20, fold 2) it drifted to +0.52, and width MAE averaged 0.448 there.
+
+**Verdict:** not usable as is. The k = 3 width gain is suggestive, but it comes from an unidentified parameter and cannot be trusted. The fix is to centre the offsets over the alloys each machine has data for:
+- a single-alloy machine gets no offset;
+- an alloy unseen on a machine gets the machine's mean η.
+
+That fix is hybrid_mm_v4.
