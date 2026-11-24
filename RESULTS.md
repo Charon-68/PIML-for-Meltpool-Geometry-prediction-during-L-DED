@@ -284,3 +284,56 @@ k = number of Feenstra 316L parameter sets added for calibration; 5 draws per k.
 - **Anchor regularisation:** penalise the correction for drifting from the physics-only PINN (‖B − B_v1‖²) at parameters away from the training tracks.
 - **Melting-existence hinge:** every printed track melted, so add a hinge that keeps the peak surface temperature above the liquidus across the target machine's parameter box.
 - **Then re-run the same 23 units.**
+
+## hybrid_v3 (2026-11-24): anchor + melting-existence regularisers
+
+- **Run:** `runs/20261124-210912_hybrid_v3`
+- **Code:** commit `eb3ce30`
+- **Config:** `configs/hybrid_v3.json`
+- **Size:** 27 units, all completed: 23 matched units plus 4 hinge-only ablation units.
+- **Models:**
+  - **`L2_hybrid_newton_reg`** = hybrid_v2 (Newton loss) + 0.3·‖B − B_v1‖² (anchor to the physics-only PINN) + 1.0·hinge (peak surface temperature ≥ 1.1·T_liq inside each machine's operating box). The weights were fixed in advance.
+  - **`L2_hybrid_newton_melt`** = hinge only, cross-machine units only.
+
+### Collapse fixed
+
+Share of test rows predicted to have no melt pool (new machine):
+
+| Model | Share |
+|---|---|
+| hybrid_v1 | 4.6% |
+| hybrid_v2 | 15.7% |
+| hinge only | 7.5% |
+| **anchor + hinge** | **0.3%** |
+
+The anchor does most of the work.
+
+### MAE (mm), matched units (selected; full tables via `scripts/compare_matched.py`)
+
+| Experiment | Target | Calibrated PINN | PINN + ridge | Hybrid v1 | Hybrid v2 | **Hybrid v3 (reg)** | GBM 316L | GBM + aux |
+|---|---|---|---|---|---|---|---|---|
+| learning curve, N = 20 | depth | 0.125 | **0.065** | 0.126 | 0.118 | 0.108 | 0.125 | 0.147 |
+| learning curve, N = 20 | width | 0.184 | **0.148** | 0.255 | 0.200 | 0.188 | 0.175 | 0.165 |
+| learning curve, all | depth | 0.124 | 0.070 | 0.103 | 0.081 | 0.089 | **0.063** | 0.065 |
+| learning curve, all | width | 0.187 | 0.128 | 0.225 | 0.182 | 0.187 | **0.096** | **0.096** |
+| extrapolation, low feed | depth | 0.098 | 0.071 | 0.110 | 0.053 | 0.057 | 0.055 | **0.048** |
+| new machine, k = 10 | width | 0.546 | 1.280 | 0.458 | 1.221 | 0.401 | 0.355 | **0.241** |
+| new machine, k = 10 | height | 0.595 | 9.257 | 1.054 | 1.775 | 0.276 | 0.175 | **0.127** |
+| new machine, k = 3 | width | 0.437 | 1.328 | **0.276** | 0.536 | 0.766 | 0.646 | 0.269 |
+| new machine, k = 3 | depth | 0.275 | 0.699 | 0.298 | 0.261 | 0.740 | 0.303 | **0.125** |
+
+### What this says
+
+1. **The regularisers keep the field physical away from the data.**
+   - The collapse is gone.
+   - In-distribution accuracy is roughly unchanged from v2: within about ±0.01 mm, with depth at N = 20 better (0.108).
+   - At k = 10 on the new machine, the regularised hybrid is now the best physics-based model for width (0.401) and height (0.276).
+2. **k = 3 is dominated by one bad draw.** In repeat 1, Feenstra's η was fitted at 0.59 (typical: 0.19–0.29), overpredicting depth by about 1.3 mm. The other draw is reasonable (depth 0.21, width 0.63). There are two causes:
+   - **(a) Too few points:** with 3 calibration sets, η and f are not separately identifiable.
+   - **(b) The machine box was too generous.** The hinge asks every corner of the Feenstra box to melt, including 400 W / 33 mm/s / 5 mm spot, which forces η up. Feenstra's own "Excluded" (unmeasured, likely failed) tracks sit near that corner (400 W, 3.5 mm spot). So the "every setting melts" assumption is wrong there.
+
+### Next fixes (not run)
+
+- **Shrink the hinge region** to the energy range where tracks are known to have formed: the observed successful-deposit envelope, e.g. a minimum ΔH/h_s.
+- **Add an η prior,** e.g. a log-normal around 0.3, and fix f = 1 when fewer than about 5 calibration sets are available.
+- **Meltio plan:** collect at least 10 calibration parameter sets rather than 3, because k = 10 is where the hybrid becomes reliable.
