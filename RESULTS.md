@@ -527,3 +527,41 @@ The learning-rate decay was chosen after seeing hybrid_mm_v1's units. It was mot
 - an alloy unseen on a machine gets the machine's mean η.
 
 That fix is hybrid_mm_v4.
+
+## hybrid_mm_v4 — centred per-alloy η offsets
+
+- **Run:** `runs/20261125-015053_hybrid_mm_v4` at commit `7d35310`.
+- **Change from v3:** each machine's offsets are centred over the alloys it has data for.
+  - Identifiability is fixed: Feenstra η is 0.166–0.231 again, offsets stay within ±0.28, and Akhavan has none.
+- **Training:** the largest loss after step 1,000 is 0.40; no-melt predictions are 0.05%.
+
+New machine (MAE in mm; k = 0 against data_eff_pinn_v2):
+
+| k | Target | ET | mm v2 | **mm v4** | GBM + aux |
+|---|---|---|---|---|---|
+| 0 | depth / width / height | 0.685 / 0.575 / 0.565 | 0.154 / 0.589 / 0.279 | 0.152 / 0.555 / 0.348 | 0.138 / 0.299 / 0.177 |
+| 3 | depth / width / height | 0.228 / 0.500 / 0.376 | 0.153 / 0.513 / 0.258 | 0.186 / **0.254** / 0.297 | 0.125 / 0.269 / 0.143 |
+| 10 | depth / width / height | 0.174 / 0.637 / 0.369 | 0.162 / 0.601 / 0.271 | 0.163 / 0.622 / 0.487 | 0.097 / 0.241 / 0.127 |
+
+The k = 3 and k = 10 rows are matched units (2 draws each).
+
+### What this says
+
+1. **At k = 3 the 316L offset does its job for width.** It moves to +0.18 / +0.28, and the median width ratio goes 0.76 / 0.82 → 0.92 / 1.07.
+   - Width MAE is 0.254, the first physics model at or below GBM + aux (0.269) in any new-machine cell.
+   - But depth overshoots (median ratio 1.04 / 1.43), so depth and height MAE get worse.
+   - The width/depth bias is therefore not purely a heat-input (η) bias: the pool *shape* on Feenstra's machine also differs from the model.
+2. **At k = 10 the offset hardly moves** (+0.04 / −0.03), and both width and depth stay under-predicted (ratios 0.69–0.77 and 0.46–0.71).
+   - With more calibration sets, the 316L tracks disagree among themselves about η. The parameter-dependent part of the error cannot be absorbed by a single scalar.
+3. **The same-machine small-N unit got worse** (learning curve N = 5, width 0.493 vs 0.186):
+   - two of five folds landed in poor optima, with Akhavan η 0.77 / 0.66, a training loss that stayed at 0.33, and width MAE 1.23 / 0.56;
+   - Akhavan has no offset in v4, so this is optimisation variance in the weakly identified (η, σ) trade-off at 5 parameter sets, which v2 happened to avoid;
+   - each unit is a single seed, so the variance across seeds is unmeasured for every hybrid variant.
+
+### Status of the multi-material line (v1–v4)
+
+- mm v2 is the most consistent physics model: the best physics depth and height on the new machine, and v4-level or better on the same machine.
+- The per-alloy offset (mm v4) gives the best k = 3 width but trades away depth and is not robust at small N.
+- No variant beats GBM + aux overall.
+
+**Eight hybrid variants have now been designed against these same units, so the numbers above are optimistic.** Further variants should not be selected on these units. Freeze a candidate, measure the variance across seeds, and keep the Meltio tracks for the final test.
