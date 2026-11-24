@@ -393,7 +393,8 @@ class HybridPINN:
         return 1.5 * area / (np.maximum(w_mm, self.cfg["h_width_floor_mm"]) * 1e-3) * 1e3
 
     @torch.no_grad()
-    def _predict_groups(self, g: pd.DataFrame) -> pd.DataFrame:
+    def dimless_for(self, g: pd.DataFrame):
+        """(sigma [m], log Pe, log Q, log f, material index) for parameter-set rows of a fitted model."""
         sp, sources = self._sp, self._sources
         src_eff = [s if s in sources else self.transfer[s] for s in g.source]
         idx = torch.tensor([sources.index(s) for s in src_eff], dtype=torch.long)
@@ -405,6 +406,12 @@ class HybridPINN:
         lpe = torch.log(v * sig / self.alpha0[mid])
         lq = torch.log(sp.eta(idx, mid) * P / (b.k0[mid] * sig * b.dTm[mid]))
         lf = torch.log(sp.f(idx))
+        return sig, lpe, lq, lf, mid
+
+    @torch.no_grad()
+    def _predict_groups(self, g: pd.DataFrame) -> pd.DataFrame:
+        sig, lpe, lq, lf, mid = self.dimless_for(g)
+        b = self.bank
         self.model.eval()
         w, d, _ = melt_pool_table(self.model, lpe, lq, lf, span=self.cfg["span"], iters=self.cfg["iters"],
                                   mfeat=b.feat[mid])
