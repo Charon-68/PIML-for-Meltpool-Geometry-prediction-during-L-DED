@@ -29,8 +29,8 @@ class EagarTsaiBaseline:
         self.params: dict[str, dict] = {}
         self.transfer: dict[str, str] = {}  # target source -> source whose fitted params to borrow
 
-    def _wd(self, g: pd.DataFrame, eta: float, sigma_m) -> tuple[np.ndarray, np.ndarray]:
-        p = self.props
+    def _wd(self, g: pd.DataFrame, eta: float, sigma_m, f: float = 1.0) -> tuple[np.ndarray, np.ndarray]:
+        p = self.props  # constant properties: the liquid-conductivity factor f has no meaning here
         w, d = melt_pool_wd(g.P_W.values, g.v_mm_s.values * 1e-3, sigma_m, eta, p.k, p.rho, p.cp, self.dT,
                             iters=self.cfg["solver_iters"])
         return w * 1e3, d * 1e3  # mm
@@ -54,29 +54,31 @@ class EagarTsaiBaseline:
             if key in _FIT_CACHE:
                 self.params[src] = dict(_FIT_CACHE[key], cached=True)
                 continue
-            init = {"eta": self.cfg["init"]["eta"], "sigma": self.cfg["init"]["sigma_mm"]}
-            lo = {"eta": self.cfg["bounds"]["eta"][0], "sigma": self.cfg["bounds"]["sigma_mm"][0]}
-            hi = {"eta": self.cfg["bounds"]["eta"][1], "sigma": self.cfg["bounds"]["sigma_mm"][1]}
+            ini, bnd = self.cfg["init"], self.cfg["bounds"]
+            init = {"eta": ini["eta"], "sigma": ini["sigma_mm"], "f": ini.get("f", 1.5)}
+            lo = {"eta": bnd["eta"][0], "sigma": bnd["sigma_mm"][0], "f": bnd.get("f", [1.0, 4.0])[0]}
+            hi = {"eta": bnd["eta"][1], "sigma": bnd["sigma_mm"][1], "f": bnd.get("f", [1.0, 4.0])[1]}
 
             def unpack(x):
                 p = dict(zip(names, x))
-                return p["eta"], p.get("sigma")
+                return p["eta"], p.get("sigma"), p.get("f", 1.0)
 
             def resid(x):
-                eta, sig = unpack(x)
-                w, d = self._wd(g, eta, self._sigma(g, src, sig))
+                eta, sig, f = unpack(x)
+                w, d = self._wd(g, eta, self._sigma(g, src, sig), f)
                 return np.concatenate([np.log(w + eps) - np.log(g.w.clip(lower=0) + eps),
                                        np.log(d + eps) - np.log(g.d.clip(lower=0) + eps)])
 
             res = least_squares(resid, [init[n] for n in names], bounds=([lo[n] for n in names], [hi[n] for n in names]),
                                 diff_step=1e-3, x_scale="jac")
-            eta, sig = unpack(res.x)
-            w_et, _ = self._wd(g, eta, self._sigma(g, src, sig))
+            eta, sig, f = unpack(res.x)
+            w_et, _ = self._wd(g, eta, self._sigma(g, src, sig), f)
             # catchment c from mass conservation, fitted in log space on rows with h > 0
             base = self._h_base(g, w_et)
             m = (g.h > 0) & (base > 0)
             c = float(np.exp(np.mean(np.log(g.h[m]) - np.log(base[m])))) if m.any() else float("nan")
-            self.params[src] = dict(eta=float(eta), sigma_mm=None if sig is None else float(sig), catchment=c,
+            self.params[src] = dict(eta=float(eta), sigma_mm=None if sig is None else float(sig), f=float(f),
+                                    catchment=c,
                                     n_groups=len(g), cost=float(res.cost), nfev=int(res.nfev))
             _FIT_CACHE[key] = dict(self.params[src])
             if log is not None:
@@ -100,11 +102,51 @@ class EagarTsaiBaseline:
                 if "sigma" not in self.cfg["fit_params"][src]:
                     p["sigma_mm"] = None
             u = g.drop_duplicates("param_group")
-            w, d = self._wd(u, p["eta"], self._sigma(u, src, p["sigma_mm"]))
+            w, d = self._wd(u, p["eta"], self._sigma(u, src, p["sigma_mm"]), p.get("f", 1.0))
             h = p["catchment"] * self._h_base(u, w)
             pred = pd.DataFrame({"param_group": u.param_group.values, "width_mm": w, "depth_mm": d, "height_mm": h})
             out.append(g[["track_id", "param_group"]].merge(pred, on="param_group", how="left"))
         return pd.concat(out).set_index("track_id").loc[df.track_id]
+
+
+class PinnBaseline(EagarTsaiBaseline):
+    """Same calibration as EagarTsaiBaseline, but width/depth come from a trained thermal PINN
+    (T-dependent properties, latent heat, liquid-conductivity factor f) via its tabulated melt-pool sizes.
+
+    Dimensionless mapping (reference properties are the PINN's): Pe = v sigma / alpha0,
+    Q = eta P / (k0 sigma (T_liq - T0)),  w = sigma * w*(Pe, Q, f),  d = sigma * d*(Pe, Q, f).
+    Queries outside the table are clipped to its edges and counted in `self.n_clipped`.
+    """
+
+    def __init__(self, cfg: dict, table_path: str, pinn_cfg: dict):
+        super().__init__(cfg)
+        from scipy.interpolate import RegularGridInterpolator
+
+        from pinn_ded.pinn.thermal import Physics, Properties
+
+        t = np.load(table_path)
+        self.grid = (t["log_pe"], t["log_q"], t["log_f"])
+        self._iw = RegularGridInterpolator(self.grid, t["w"], bounds_error=False, fill_value=None)
+        self._id = RegularGridInterpolator(self.grid, t["d"], bounds_error=False, fill_value=None)
+        props = Properties(pinn_cfg["material"], pinn_cfg["mush_min_K"])
+        phys = Physics(props, pinn_cfg["T0_K"], pinn_cfg["T_ref_K"], 0.0, 0.0)
+        self.k0, self.alpha0 = phys.k0, phys.k0 / (phys.rho0 * phys.cp0)
+        self.dTm = props.Tl - pinn_cfg["T0_K"]
+        self.n_clipped = 0
+
+    def _wd(self, g: pd.DataFrame, eta: float, sigma_m, f: float = 1.0) -> tuple[np.ndarray, np.ndarray]:
+        sigma_m = np.broadcast_to(np.asarray(sigma_m, float), (len(g),))
+        lpe = np.log(g.v_mm_s.values * 1e-3 * sigma_m / self.alpha0)
+        lq = np.log(eta * g.P_W.values / (self.k0 * sigma_m * self.dTm))
+        lf = np.full(len(g), np.log(f))
+        pts = np.stack([lpe, lq, lf], -1)
+        lo = np.array([a[0] for a in self.grid])
+        hi = np.array([a[-1] for a in self.grid])
+        clipped = np.clip(pts, lo, hi)
+        self.n_clipped += int((np.abs(clipped - pts) > 1e-12).any(axis=1).sum())
+        w = np.maximum(self._iw(clipped), 0.0) * sigma_m * 1e3
+        d = np.maximum(self._id(clipped), 0.0) * sigma_m * 1e3
+        return w, d
 
 
 # ----------------------------------------------------------------------------- data-driven

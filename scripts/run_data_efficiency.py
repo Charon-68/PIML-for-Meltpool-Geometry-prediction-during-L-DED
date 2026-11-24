@@ -32,7 +32,7 @@ from sklearn.ensemble import HistGradientBoostingRegressor
 from sklearn.linear_model import LinearRegression, Ridge
 from sklearn.model_selection import GroupKFold
 
-from pinn_ded.baselines import EagarTsaiBaseline, features, log_design
+from pinn_ded.baselines import EagarTsaiBaseline, PinnBaseline, features, log_design
 from pinn_ded.eval.metrics import regression_metrics
 from pinn_ded.runlog import JsonlWriter, done_keys, resume_run, start_run
 
@@ -50,9 +50,31 @@ def fit_predict_all(train: pd.DataFrame, aux: pd.DataFrame, test: pd.DataFrame, 
     et.transfer = transfer or {}
     et_tr, et_te = et.predict(train), et.predict(test)
     out["L0_eagar_tsai"] = {t: et_te[t].values for t in targets}
+    params = {f"et:{k}": v for k, v in et.params.items()}
 
     def lg(y):
         return np.log(np.clip(y, 0, None) + eps)
+
+    # PINN-backed physics models (optional): same calibration, melt-pool sizes from the trained thermal PINN
+    pc = cfg.get("pinn")
+    if pc:
+        pinn_cfg = json.loads((Path(pc["run"]) / "config.json").read_text())
+        for var in pc["variants"]:
+            phys_cfg = dict(cfg["physics"], fit_params=var["fit_params"])
+            pb = PinnBaseline(phys_cfg, pc["table"], pinn_cfg)
+            pb.fit(train, eps)
+            pb.transfer = transfer or {}
+            p_tr, p_te = pb.predict(train), pb.predict(test)
+            out[var["name"]] = {t: p_te[t].values for t in targets}
+            if var.get("corrected"):
+                Xa, Xb = log_design(train), log_design(test)
+                out[var["name"] + "_corrected"] = {}
+                for t in targets:
+                    m = train[t].notna().values
+                    corr = Ridge(alpha=cfg["ridge_alpha"]).fit(Xa[m], lg(train[t].values[m]) - lg(p_tr[t].values[m]))
+                    out[var["name"] + "_corrected"][t] = np.exp(lg(p_te[t].values) + corr.predict(Xb)) - eps
+            for k, v in pb.params.items():
+                params[f"{var['name']}:{k}"] = dict(v, n_clipped=pb.n_clipped)
 
     out["L0_et_corrected"], out["L1_powerlaw"] = {}, {}
     out["L1_gbm_target"], out["L1_gbm_aux"], out["L1_gbm_hybrid"] = {}, {}, {}
@@ -78,7 +100,9 @@ def fit_predict_all(train: pd.DataFrame, aux: pd.DataFrame, test: pd.DataFrame, 
         Htr = Ftr.assign(et_w=et_tr.width_mm.values, et_d=et_tr.depth_mm.values, et_h=et_tr.height_mm.values)
         Hte = Fte.assign(et_w=et_te.width_mm.values, et_d=et_te.depth_mm.values, et_h=et_te.height_mm.values)
         out["L1_gbm_hybrid"][t] = gbm(Htr[m], train[t].values[m], Hte)
-    return out, et.params
+    if cfg.get("models"):
+        out = {k: v for k, v in out.items() if k in cfg["models"]}
+    return out, params
 
 
 def main() -> None:
