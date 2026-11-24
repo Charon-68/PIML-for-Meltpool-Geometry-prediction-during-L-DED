@@ -120,17 +120,42 @@ class HybridPINN:
         return sig, lpe, lq, lf
 
     def _iso_residuals(self, sig, lpe, lq, lf, W, D, dmask):
+        """Isotherm residuals at the measured pool edges.
+
+        geo_loss = "logT":   r = log(Q * max_xi T*) at the measured edge (temperature space).
+        geo_loss = "newton": r = relative geometric error from one Newton step along the edge normal,
+            dy = (Q T* - 1) / (Q |dT*/dy|)  at (xi*, W/2sigma, 0),   r_w = dy / (W/2sigma)
+            dz = (Q T* - 1) / (Q |dT*/dz|)  at (xi*, 0, -D/sigma),   r_d = dz / (D/sigma)
+          (xi* = grid argmax). Positive r means the predicted pool is larger than measured. This weights width
+          and depth by their geometric error instead of by temperature, where the shallow lateral gradient
+          made width errors cheap.
+        """
         n, nx = len(W), self.cfg["n_xi"]
         hw, dd = W / (2 * sig), D / sig
         L = 4.0 + 3.0 * (W / sig)
         s = torch.linspace(0, 1, nx)
         xi = 3.0 - (L[:, None] + 3.0) * s[None, :]  # from +3 back to -L
         rep = lambda a: a[:, None].expand(n, nx)  # noqa: E731
-        Tw = self.model.temperature(xi, rep(hw), torch.zeros(n, nx), rep(lpe), rep(lq), rep(lf)).amax(1)
-        Td = self.model.temperature(xi, torch.zeros(n, nx), rep(-dd), rep(lpe), rep(lq), rep(lf)).amax(1)
-        rw = torch.log(torch.exp(lq) * Tw + 1e-12)
-        rd = torch.log(torch.exp(lq) * Td + 1e-12)[dmask]
-        return rw, rd
+        Q = torch.exp(lq)
+        if self.cfg.get("geo_loss", "logT") == "logT":
+            Tw = self.model.temperature(xi, rep(hw), torch.zeros(n, nx), rep(lpe), rep(lq), rep(lf)).amax(1)
+            Td = self.model.temperature(xi, torch.zeros(n, nx), rep(-dd), rep(lpe), rep(lq), rep(lf)).amax(1)
+            return torch.log(Q * Tw + 1e-12), torch.log(Q * Td + 1e-12)[dmask]
+        with torch.no_grad():  # locate the trailing position of the maximum on each edge line
+            jw = self.model.temperature(xi, rep(hw), torch.zeros(n, nx), rep(lpe), rep(lq), rep(lf)).argmax(1)
+            jd = self.model.temperature(xi, torch.zeros(n, nx), rep(-dd), rep(lpe), rep(lq), rep(lf)).argmax(1)
+        ar = torch.arange(n)
+        xw, xd = xi[ar, jw].detach(), xi[ar, jd].detach()
+        floor = self.cfg.get("newton_grad_floor", 1e-6)
+        y = hw.clone() if hw.requires_grad else hw.clone().requires_grad_(True)
+        Tw = self.model.temperature(xw, y, torch.zeros(n), lpe, lq, lf)
+        gy = torch.autograd.grad(Tw.sum(), y, create_graph=True)[0]
+        rw = (Q * Tw - 1.0) / (Q * gy.abs().clamp_min(floor)) / hw
+        z = (-dd).clone() if dd.requires_grad else (-dd).clone().requires_grad_(True)
+        Td = self.model.temperature(xd, torch.zeros(n), z, lpe, lq, lf)
+        gz = torch.autograd.grad(Td.sum(), z, create_graph=True)[0]
+        rd = (Q * Td - 1.0) / (Q * gz.abs().clamp_min(floor)) / dd.clamp_min(1e-6)
+        return rw, rd[dmask]
 
     def _data_collocation(self, sig, lpe, lq, lf, W, D, rows, gen):
         """Interior points around selected measured pools, with G precomputed at those (detached) Pe."""
@@ -173,7 +198,11 @@ class HybridPINN:
         for step in range(1, c["steps"] + 1):
             sig, lpe, lq, lf = self._dimless(sp, idx, P, v, spot_sigma)
             rw, rd = self._iso_residuals(sig, lpe, lq, lf, W, D, dmask)
-            l_geo = (rw**2).mean() + ((rd**2).mean() if len(rd) else 0.0)
+            if c.get("geo_loss", "logT") == "newton":  # Huber: Newton steps far from the edge are only a direction
+                hub = lambda r: torch.nn.functional.huber_loss(r, torch.zeros_like(r), delta=c["huber_delta"])  # noqa: E731
+                l_geo = hub(rw) + (hub(rd) if len(rd) else 0.0)
+            else:
+                l_geo = (rw**2).mean() + ((rd**2).mean() if len(rd) else 0.0)
             loss = l_geo
             l_pde = l_bc = l_pd = torch.tensor(0.0)
             if lam > 0:
