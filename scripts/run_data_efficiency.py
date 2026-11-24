@@ -34,7 +34,7 @@ from sklearn.model_selection import GroupKFold
 
 from pinn_ded.baselines import EagarTsaiBaseline, features, log_design
 from pinn_ded.eval.metrics import regression_metrics
-from pinn_ded.runlog import JsonlWriter, start_run
+from pinn_ded.runlog import JsonlWriter, done_keys, resume_run, start_run
 
 
 def fit_predict_all(train: pd.DataFrame, aux: pd.DataFrame, test: pd.DataFrame, cfg: dict,
@@ -83,12 +83,23 @@ def fit_predict_all(train: pd.DataFrame, aux: pd.DataFrame, test: pd.DataFrame, 
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--config", required=True)
-    ap.add_argument("--name", required=True)
+    ap.add_argument("--config")
+    ap.add_argument("--name")
     ap.add_argument("--quick", action="store_true", help="debug: 1 fold, 1 repeat, 2 sizes, 1 split, k=0 only")
+    ap.add_argument("--resume", help="existing run dir to continue (same commit + inputs required)")
     args = ap.parse_args()
-    cfg = json.loads(Path(args.config).read_text())
-    run_dir, log = start_run(args.name, cfg, {"tracks": cfg["data"]}, launcher=__file__)
+    if not args.resume and not (args.config and args.name):
+        ap.error("--config and --name are required unless --resume is given")
+    if args.resume:
+        cfg = json.loads((Path(args.resume) / "config.json").read_text())
+        run_dir, log = resume_run(args.resume, {"tracks": cfg["data"]})
+    else:
+        cfg = json.loads(Path(args.config).read_text())
+        run_dir, log = start_run(args.name, cfg, {"tracks": cfg["data"]}, launcher=__file__)
+    unit_fields = ["experiment", "setting", "repeat", "fold"]
+    done = done_keys(run_dir / "units_done.jsonl", unit_fields)
+    if done:
+        log.info("resume: %d finished units will be skipped", len(done))
     rng = np.random.default_rng(cfg["seed"])
 
     raw = pd.read_csv(cfg["data"])
@@ -108,6 +119,10 @@ def main() -> None:
 
     preds = JsonlWriter(run_dir / "predictions.jsonl")
     params_log = JsonlWriter(run_dir / "physics_params.jsonl")
+    units = JsonlWriter(run_dir / "units_done.jsonl")
+
+    def is_done(exp, setting, rep, fold):
+        return (exp, str(setting), str(rep), str(fold)) in done
 
     def emit(exp, setting, rep, fold, test, P, params):
         for model, byt in P.items():
@@ -118,6 +133,7 @@ def main() -> None:
                                      target=t, track_id=tid, y_true=yt, y_pred=p))
         for src, p in params.items():
             params_log.write(dict(experiment=exp, setting=str(setting), repeat=rep, fold=fold, source=src, **p))
+        units.write(dict(experiment=exp, setting=str(setting), repeat=rep, fold=fold))  # unit complete
 
     # ------------------------------------------------------------------ learning curve
     lc = cfg["learning_curve"]
@@ -132,6 +148,8 @@ def main() -> None:
             reps = 1 if n == "all" else (1 if args.quick else lc["repeats"])
             for rep in range(reps):
                 chosen = groups if n == "all" else rng.choice(groups, size=min(n, len(groups)), replace=False)
+                if is_done("learning_curve", n, rep, fold):  # draw above kept so the RNG stream is unchanged
+                    continue
                 train = tr_pool[tr_pool.param_group.isin(chosen)]
                 P, params = fit_predict_all(train, aux_all, test, cfg)
                 emit("learning_curve", n, rep, fold, test, P, params)
@@ -150,6 +168,8 @@ def main() -> None:
     }
     for name in (ex["splits"][:1] if args.quick else ex["splits"]):
         held = split_sets[name]
+        if is_done("extrapolation", name, 0, 0):
+            continue
         train, test = tgt[~tgt.param_group.isin(held)], tgt[tgt.param_group.isin(held)]
         P, params = fit_predict_all(train, aux_all, test, cfg)
         emit("extrapolation", name, 0, 0, test, P, params)
@@ -165,6 +185,8 @@ def main() -> None:
         reps = 1 if (k == 0 or args.quick) else cm["repeats"]
         for rep in range(reps):
             calib = rng.choice(tgroups, size=k, replace=False) if k else np.array([], dtype=str)
+            if is_done("cross_machine", k, rep, 0):
+                continue
             train = pd.concat([tgt, t316[t316.param_group.isin(calib)]])
             test = t316[~t316.param_group.isin(calib)]
             P, params = fit_predict_all(train, other, test, cfg, transfer={tsrc: cfg["target_source"]})
@@ -173,10 +195,16 @@ def main() -> None:
 
     preds.close()
     params_log.close()
+    units.close()
     dropped.close()
 
     # ------------------------------------------------------------------ summary (from incremental file)
     pr = pd.read_json(run_dir / "predictions.jsonl", lines=True)
+    # a unit interrupted mid-write is re-run on resume and appended again: keep the last copy only
+    n_raw = len(pr)
+    pr = pr.drop_duplicates(["experiment", "setting", "repeat", "fold", "model", "target", "track_id"], keep="last")
+    if len(pr) < n_raw:
+        log.info("dropped %d duplicate prediction rows from re-run partial units", n_raw - len(pr))
     rows = []
     for key, gg in pr.groupby(["experiment", "setting", "model", "target", "repeat", "fold"]):
         rows.append(dict(zip(["experiment", "setting", "model", "target", "repeat", "fold"], key),

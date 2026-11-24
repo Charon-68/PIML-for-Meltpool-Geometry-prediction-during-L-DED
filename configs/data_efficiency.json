@@ -19,7 +19,7 @@
     "fit_params": {"akhavan2023": ["eta", "sigma"], "feenstra2021": ["eta"]},
     "init": {"eta": 0.4, "sigma_mm": 0.4},
     "bounds": {"eta": [0.02, 1.0], "sigma_mm": [0.05, 2.0]},
-    "solver_iters": 30
+    "solver_iters": 22
   },
   "gbm": {"max_iter": 400, "learning_rate": 0.05, "max_leaf_nodes": 15, "min_samples_leaf": 10, "l2_regularization": 1.0}
 }

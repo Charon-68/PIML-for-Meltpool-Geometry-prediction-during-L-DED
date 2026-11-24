@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import numpy as np
 import pandas as pd
 from scipy.optimize import least_squares
@@ -10,6 +12,10 @@ from pinn_ded.materials import const_props
 from pinn_ded.physics.eagar_tsai import melt_pool_wd
 
 PHYS_MAT = "SS316L"
+
+# Fits are deterministic given (source, training parameter sets, config): cache them so repeated
+# identical training sets (e.g. "all Akhavan" in every cross-machine draw) are fitted once per process.
+_FIT_CACHE: dict[tuple, dict] = {}
 
 
 # ----------------------------------------------------------------------------- physics baseline
@@ -44,6 +50,10 @@ class EagarTsaiBaseline:
                                               w=("width_mm", "mean"), d=("depth_mm", "mean"),
                                               h=("height_mm", "mean")).reset_index()
             g = g[g.w.notna() & g.d.notna()]
+            key = (src, tuple(sorted(g.param_group)), json.dumps(self.cfg, sort_keys=True), eps)
+            if key in _FIT_CACHE:
+                self.params[src] = dict(_FIT_CACHE[key], cached=True)
+                continue
             init = {"eta": self.cfg["init"]["eta"], "sigma": self.cfg["init"]["sigma_mm"]}
             lo = {"eta": self.cfg["bounds"]["eta"][0], "sigma": self.cfg["bounds"]["sigma_mm"][0]}
             hi = {"eta": self.cfg["bounds"]["eta"][1], "sigma": self.cfg["bounds"]["sigma_mm"][1]}
@@ -66,8 +76,9 @@ class EagarTsaiBaseline:
             base = self._h_base(g, w_et)
             m = (g.h > 0) & (base > 0)
             c = float(np.exp(np.mean(np.log(g.h[m]) - np.log(base[m])))) if m.any() else float("nan")
-            self.params[src] = dict(eta=float(eta), sigma_mm=sig, catchment=c, n_groups=len(g),
-                                    cost=float(res.cost), nfev=int(res.nfev))
+            self.params[src] = dict(eta=float(eta), sigma_mm=None if sig is None else float(sig), catchment=c,
+                                    n_groups=len(g), cost=float(res.cost), nfev=int(res.nfev))
+            _FIT_CACHE[key] = dict(self.params[src])
             if log is not None:
                 log.info("  ET fit %s: %s", src, self.params[src])
 

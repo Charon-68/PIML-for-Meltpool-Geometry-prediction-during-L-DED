@@ -87,6 +87,44 @@ def start_run(name: str, config: dict, data_files: dict[str, str], launcher: str
     return run_dir, log
 
 
+def resume_run(run_dir: str | Path, data_files: dict[str, str]) -> tuple[Path, logging.Logger]:
+    """Re-open an existing run dir. Refuses if the code commit or any input hash differs from the original."""
+    run_dir = Path(run_dir)
+    orig_commit = (run_dir / "git.txt").read_text().splitlines()[0].split(": ", 1)[1]
+    if orig_commit != git_commit():
+        sys.exit(f"resume refused: run was at commit {orig_commit}, HEAD is {git_commit()}")
+    if code_dirty() and not run_dir.name.split("_", 1)[1].startswith("debug_"):
+        sys.exit(f"resume refused: uncommitted code\n{code_dirty()}")
+    orig = json.loads((run_dir / "data.json").read_text())
+    for split, rel in data_files.items():
+        if sha256(Path(rel)) != orig[split]["sha256"]:
+            sys.exit(f"resume refused: {rel} changed since the run started")
+    with (run_dir / "command.txt").open("a") as f:
+        f.write(f"resume: {' '.join(sys.argv)} at {datetime.now().isoformat(timespec='seconds')}\n")
+    log = logging.getLogger(run_dir.name)
+    log.setLevel(logging.INFO)
+    fmt = logging.Formatter("%(asctime)s %(levelname)s %(message)s")
+    for h in (logging.FileHandler(run_dir / "run.log"), logging.StreamHandler()):
+        h.setFormatter(fmt)
+        log.addHandler(h)
+    log.info("RESUMED run_dir=%s commit=%s (inputs re-verified)", run_dir, orig_commit)
+    return run_dir, log
+
+
+def done_keys(path: Path, fields: list[str]) -> set[tuple]:
+    """Keys already written to an incremental JSONL (for skip-on-resume)."""
+    path = Path(path)
+    if not path.exists():
+        return set()
+    keys = set()
+    with path.open() as f:
+        for line in f:
+            if line.strip():
+                r = json.loads(line)
+                keys.add(tuple(str(r[k]) for k in fields))
+    return keys
+
+
 class JsonlWriter:
     """Append-and-flush JSONL writer (results survive crashes)."""
 

@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import numpy as np
 
-_GL_N = 320
+_GL_N = 96  # rel. error ~1e-5 on w/d vs 640 nodes for the 316L DED grid (checked 2026-11-24)
 _U_LO, _U_HI = np.log(1e-10), np.log(1e4)
 _gl_x, _gl_w = np.polynomial.legendre.leggauss(_GL_N)
 _T = np.exp(_U_LO + 0.5 * (_U_HI - _U_LO) * (_gl_x + 1.0))  # time nodes [s]
