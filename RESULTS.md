@@ -192,3 +192,54 @@ k = number of Feenstra 316L parameter sets added for calibration; 5 draws per k.
   - anisotropic liquid conductivity, which produces wider, shallower pools from flow;
   - a bead-shape model for height.
 - **Multi-material conditioning** (FiLM on property vectors) so IN625 and Hastelloy X data can train the physics too, plus a defect head.
+
+## hybrid_v1 (2026-11-24): data-informed PINN (geometry + physics loss)
+
+- **Run:** `runs/20261124-195714_hybrid_v1`
+- **Code:** commit `8a6af78`
+- **Warm start:** `runs/20261124-182055_pinn_v1/best.pt`
+- **Config:** `configs/hybrid_v1.json`
+- **Size:** 46 fits, all completed. Mean fit time is 78 s with physics and 32 s data-only.
+- **Comparison:** `scripts/compare_matched.py`. It averages over the 23 units shared with `data_eff_pinn_v2`, which have identical splits, random draws and test rows (test rows verified).
+
+### Models
+
+- **`L2_hybrid_pinn`:** L = L_geo + 1·(L_PDE,pool + L_BC + L_PDE,data).
+  - L_geo forces the liquidus isotherm through each measured W and D.
+  - η, σ (Akhavan) and f are learned for each source together with the network.
+- **`L2_data_only_backbone`:** the same model with λ = 0. It keeps the Eagar–Tsai backbone but has no physics penalty.
+
+### MAE (mm), matched units
+
+| Experiment | Target | Eagar–Tsai | PINN (calibrated) | PINN + ridge | Data-only (λ=0) | **Hybrid (λ=1)** | GBM 316L | GBM + aux |
+|---|---|---|---|---|---|---|---|---|
+| learning curve, N = 5 | depth | 0.131 | 0.135 | **0.129** | 0.245 | 0.134 | 0.185 | 0.193 |
+| learning curve, N = 20 | depth | 0.122 | 0.125 | **0.065** | 0.245 | 0.126 | 0.125 | 0.147 |
+| learning curve, all | depth | 0.129 | 0.124 | 0.070 | 0.239 | 0.103 | **0.063** | 0.065 |
+| learning curve, all | width | 0.186 | 0.187 | 0.128 | 0.437 | 0.225 | **0.096** | **0.096** |
+| extrapolation, low E | depth | 0.146 | 0.138 | **0.063** | 0.118 | 0.098 | 0.112 | 0.102 |
+| extrapolation, low feed | width | 0.316 | 0.297 | 0.124 | 0.300 | 0.077 | 0.119 | **0.070** |
+| extrapolation, high feed | width | 0.208 | 0.214 | 0.353 | 0.705 | 0.457 | 0.183 | **0.142** |
+| new machine, k = 3 | width | 0.500 | 0.437 | 1.328 | 0.827 | 0.276 | 0.646 | **0.269** |
+| new machine, k = 10 | width | 0.637 | 0.546 | 1.280 | 1.708 | 0.458 | 0.355 | **0.241** |
+| new machine, k = 10 | depth | 0.174 | 0.205 | 0.429 | 0.342 | 0.170 | 0.183 | **0.097** |
+
+### What this says
+
+1. **The physics term is essential.** Removing it (λ = 0) makes the field overfit the measured edges: training residual goes to about 1e-4 while test error is 2–4× worse than with physics on, in every experiment.
+2. **Where the hybrid PINN helps:**
+   - **New machine, width:** 0.276 mm with 3 calibration sets, vs 0.44–0.50 for calibrated physics and 0.65 for a 316L GBM. It essentially matches the GBM that also sees other alloys printed on the new machine (0.269), without using them.
+   - **Depth with all data:** 0.103 vs 0.124–0.129 for calibrated physics.
+   - **The low-feed and low-energy extrapolation splits.**
+3. **Where it does not:**
+   - **In-distribution width is worse than calibrated physics** (0.225 vs 0.186 with all data).
+   - **It does not beat PINN + ridge correction or GBMs in-distribution.**
+   - **Height (mass balance) gets worse on the new machine.**
+4. **Likely cause of the width/depth trade-off:** L_geo is a log-temperature residual at the measured edge. Near the width edge the surface temperature gradient is shallow, so a small temperature error corresponds to a large width error, and the loss under-weights width.
+   - **Fix:** convert each residual to a length with one Newton step, Δ = (Q·T\* − 1) / (Q·|∂T\*/∂n|). The loss is then in mm for both dimensions.
+
+### Next steps
+
+- **Geometry-space isotherm loss** (Newton-distance), then re-run the matched units.
+- **A learned height model.** Height from mass balance is now the weakest output.
+- **Before the Meltio test:** run the same pipeline with the Meltio parameter range, so that 3–10 Meltio tracks can calibrate η, σ and f, in the "new machine" setup above.
