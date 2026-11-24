@@ -51,3 +51,85 @@ The Feenstra 316L subset is only 85 rows, but the gap between models is larger t
 - **The 316L properties are temperature-averaged constants.** T_solidus and T_liquidus are still marked "to verify".
 - **The Feenstra repeat floor rests on only 2 rows.** Ignore it.
 - **The 316L-only models appear in the "all_alloys" table with 316L rows only,** because they cannot predict other alloys.
+
+## data_eff_v2 (2026-11-24): where does physics help?
+
+- **Run:** `runs/20261124-171836_data_eff_v2`
+- **Code:** commit `ea0665b`
+- **Data:** `tracks_v3.csv`
+- **Config:** `configs/data_efficiency.json`
+- **Size:** 95 units, all completed.
+- **Earlier attempt:** `data_eff_v1` was stopped partway by the app and superseded (see `STOPPED.txt` in that run).
+- **Scope:** every experiment is evaluated on SS316L only.
+- **Figures:** `docs/figures/data_eff_v2_learning_curve.png` and `docs/figures/data_eff_v2_cross_machine.png`. The y-axis is clipped at 0.5 mm, so off-scale curves are the models that blew up.
+
+### 1. Learning curve: train on N Akhavan parameter sets, test on held-out folds (MAE in mm)
+
+5-fold grouped cross-validation × 3 random draws per N.
+
+| N sets | Eagar–Tsai | ET + correction | Power law | GBM 316L | GBM + other alloys | GBM + physics features |
+|---|---|---|---|---|---|---|
+| **Width** | | | | | | |
+| 3 | **0.213** | 0.300 | blows up | 0.259 | 0.236 | 0.264 |
+| 5 | **0.196** | 0.219 | 0.256 | 0.236 | 0.208 | 0.231 |
+| 10 | 0.196 | **0.150** | 0.203 | 0.220 | 0.193 | 0.229 |
+| 20 | 0.186 | **0.153** | 0.181 | 0.170 | 0.160 | 0.168 |
+| 40 | 0.185 | 0.124 | 0.141 | 0.128 | **0.111** | 0.124 |
+| all (~73) | 0.186 | 0.120 | 0.137 | **0.096** | **0.096** | 0.103 |
+| **Depth** | | | | | | |
+| 3 | **0.130** | 0.219 | blows up | 0.215 | 0.209 | 0.210 |
+| 5 | **0.128** | 0.150 | 0.562 | 0.182 | 0.197 | 0.180 |
+| 10 | 0.126 | **0.092** | 0.162 | 0.159 | 0.178 | 0.155 |
+| 20 | 0.126 | **0.083** | 0.124 | 0.126 | 0.142 | 0.118 |
+| 40 | 0.129 | 0.094 | 0.118 | 0.097 | 0.096 | **0.089** |
+| all | 0.129 | 0.086 | 0.109 | 0.063 | 0.065 | **0.062** |
+| **Height** | | | | | | |
+| 3 | 0.296 | 0.470 | blows up | **0.258** | 0.263 | 0.263 |
+| 10 | 0.296 | 0.258 | 0.254 | **0.201** | 0.214 | 0.204 |
+| 40 | 0.287 | 0.188 | 0.173 | **0.106** | **0.106** | 0.115 |
+| all | 0.276 | 0.183 | 0.168 | 0.096 | **0.089** | 0.095 |
+
+- **Width and depth:**
+  - With **≤5 parameter sets**, plain Eagar–Tsai (2 fitted numbers) is best. Its depth error at N = 3 is 0.13 mm, against about 0.21 mm for every data-driven model.
+  - At **10–20 sets**, physics with a small learned correction is best.
+  - **Data-driven models only take over at about 40 sets.**
+  - This is the regime of our Meltio test (20–30 tracks planned), so the physics prior matters exactly where the lab data will sit.
+- **Height:** the mass-balance height model (one fitted catchment) is weak at every N. The physics of bead height (powder catchment, bead shape) needs more than conservation of mass.
+- **Power law:** unregularised OLS on 3 sets is singular and blows up. That is a reminder to regularise.
+
+### 2. Extrapolation: hold out the top or bottom 20% of P/v or of feed/v (Akhavan)
+
+No model dominates. Two things stand out:
+
+- **High-energy corner (most relevant for avoiding keyholing):** every model is poor.
+  - Depth MAE is 0.23–0.90 mm; GBM is best at 0.232.
+  - On height, trees cannot extrapolate (0.47 mm). The power law (0.32) and Eagar–Tsai + correction (0.41) do better because they are monotone.
+- **Low-energy corner (lack-of-fusion side):** physics-based models do best on depth (ET + correction 0.071 vs GBM 0.112). On width the power law is best (0.080), ahead of ET + correction (0.092) and GBM (0.128).
+
+### 3. New machine: train on Akhavan (Optomec, ≤500 W, ~1 mm spot), test on Feenstra 316L (Trumpf, 0.8–4 kW, 1–5 mm spot)
+
+k = number of Feenstra 316L parameter sets added for calibration; 5 draws per k.
+
+| k | Eagar–Tsai | ET + correction | Power law | GBM 316L | GBM + Feenstra IN625/HX* |
+|---|---|---|---|---|---|
+| **Depth** | | | | | |
+| 0 | 0.686 | 1.891 | 9.534 | 0.403 | **0.138** |
+| 3 | 0.189 | 0.601 | 7.251 | 0.300 | **0.111** |
+| 10 | 0.216 | 0.558 | 4.411 | 0.184 | **0.094** |
+| **Width** | | | | | |
+| 0 | 0.577 | 0.843 | 0.460 | 1.165 | **0.299** |
+| 10 | 0.496 | 1.151 | 0.442 | 0.344 | **0.244** |
+
+\* This model sees other alloys printed on **the target machine**, so it is not zero-shot with respect to the machine. That is the realistic Meltio scenario if we print a second alloy, and it shows that **machine and process identity carries more information than alloy identity**.
+
+- **Eagar–Tsai with Akhavan's η fails zero-shot,** with depth error 0.69 mm.
+- **Re-fitting η on just 3 Feenstra sets cuts the depth error to 0.19 mm,** beating the 316L GBM at k = 3 (0.30) and k = 0 (0.40). This is exactly the planned S3 calibration step.
+- **Learned corrections in raw log(P, v) extrapolate catastrophically** across a 10× power range (ET + correction, power law).
+
+### Implications for the PINN and the lab plan
+
+1. **Keep a hard physics backbone, with η per machine–process, recalibrated on a handful of Meltio tracks.** Physics-only beats every data-driven model below ~10 sets.
+2. **Correction terms must be bounded and expressed in dimensionless inputs** (ΔH/h_s, Péclet number, d/σ), not raw log P. Unbounded corrections blew up off-distribution.
+3. **Height needs its own physics.** At minimum: catchment efficiency, a bead-shape model and the wire-feed mass balance (simpler for wire, where catchment ≈ 1).
+4. **Lab DOE:** plan for at least 20 distinct parameter sets, which is where physics + correction peaked. Repeat a few to measure our own noise floor. If possible, add a second alloy on the Meltio, since same-machine data helped the most.
+5. **The extrapolation results show that no current model is trustworthy at the high-energy corner.** That is the main target for the PDE-based model.
