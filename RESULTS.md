@@ -243,3 +243,44 @@ k = number of Feenstra 316L parameter sets added for calibration; 5 draws per k.
 - **Geometry-space isotherm loss** (Newton-distance), then re-run the matched units.
 - **A learned height model.** Height from mass balance is now the weakest output.
 - **Before the Meltio test:** run the same pipeline with the Meltio parameter range, so that 3–10 Meltio tracks can calibrate η, σ and f, in the "new machine" setup above.
+
+## hybrid_v2 (2026-11-24): geometry-space (Newton-distance) isotherm loss
+
+- **Run:** `runs/20261124-204208_hybrid_v2`
+- **Code:** commit `a3f2122`
+- **Config:** `configs/hybrid_v2.json`
+- **Size:** 23 units, all completed, matched to hybrid_v1 and data_eff_pinn_v2.
+- **The loss:** the edge temperature mismatch becomes a relative width/depth error via one Newton step, Δ = (Q·T\* − 1) / (Q·|∂T\*/∂n|), with a Huber loss (δ = 0.3).
+  - `tests/test_hybrid.py` checks that it equals the relative geometric error to within 0.01 on the Eagar–Tsai field.
+
+### MAE (mm), matched units
+
+| Experiment | Target | Calibrated PINN | PINN + ridge | Hybrid, logT loss (v1) | **Hybrid, Newton loss (v2)** | GBM 316L | GBM + aux |
+|---|---|---|---|---|---|---|---|
+| learning curve, N = 5 | width | 0.200 | 0.247 | 0.208 | **0.182** | 0.225 | 0.208 |
+| learning curve, N = 20 | width | 0.184 | **0.148** | 0.255 | 0.200 | 0.175 | 0.165 |
+| learning curve, all | width | 0.187 | 0.128 | 0.225 | 0.182 | **0.096** | **0.096** |
+| learning curve, all | depth | 0.124 | 0.070 | 0.103 | 0.081 | **0.063** | 0.065 |
+| extrapolation, low feed | depth | 0.098 | 0.071 | 0.110 | 0.053 | 0.055 | **0.048** |
+| extrapolation, high E | height | 0.439 | 0.435 | 0.383 | **0.288** | 0.472 | 0.536 |
+| new machine, k = 3 | width | 0.437 | 1.328 | 0.276 | 0.536 | 0.646 | **0.269** |
+| new machine, k = 10 | width | 0.546 | 1.280 | 0.458 | 1.221 | 0.355 | **0.241** |
+
+### What this says
+
+1. **The fix worked in-distribution.**
+   - Width error with all data falls from 0.225 to 0.182 mm, back to the calibrated-physics level.
+   - Depth falls from 0.103 to 0.081 mm.
+   - Width at N = 5 (0.182) is now the best of any model.
+   - Low-feed depth (0.053) matches the GBMs, and high-energy height (0.288) is the best of any model.
+2. **It broke new-machine transfer.**
+   - **15.7% of Feenstra test tracks are predicted to have no melt pool at all** (hybrid_v1: 4.6%; learning curve: 0.4%).
+   - Fitting the field tightly to a few calibration edges bends it, so at unseen high-power / large-spot settings the peak temperature drops below the liquidus.
+   - The two k = 3 draws differ widely (width MAE 0.215 vs 0.856), so transfer is fragile.
+3. **So neither loss is a uniform win.** The PDE penalty alone does not keep the field physical away from the data.
+
+### Next fix (not yet run)
+
+- **Anchor regularisation:** penalise the correction for drifting from the physics-only PINN (‖B − B_v1‖²) at parameters away from the training tracks.
+- **Melting-existence hinge:** every printed track melted, so add a hinge that keeps the peak surface temperature above the liquidus across the target machine's parameter box.
+- **Then re-run the same 23 units.**
