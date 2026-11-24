@@ -1,0 +1,291 @@
+{
+  "created_utc": "2026-11-24T11:12:31+00:00",
+  "config": {
+    "version": "v3",
+    "sources": {
+      "akhavan2023": "data/raw/akhavan2023/Final_total_measurement.xlsx",
+      "feenstra2021": "data/raw/feenstra2021/Raw Data/ANN Raw Data.xlsx",
+      "meltpoolnet": "data/raw/meltpoolnet/meltpoolnet_regression.csv"
+    },
+    "out_dir": "data/processed"
+  },
+  "git": {
+    "commit": "a3dc46c2f622fc8a0ce9983abd029644e375c7fa",
+    "dirty": false
+  },
+  "inputs": [
+    {
+      "source": "akhavan2023",
+      "path": "data/raw/akhavan2023/Final_total_measurement.xlsx",
+      "abspath": "/Users/shouryasaxena/Desktop/323/data/raw/akhavan2023/Final_total_measurement.xlsx",
+      "sha256": "137f5b72fb6c94d39d4f8069aa079855443e80c139daefb8945ede3e27920a5c",
+      "bytes": 91619,
+      "rows_out": 1997,
+      "rows_dropped": 0
+    },
+    {
+      "source": "feenstra2021",
+      "path": "data/raw/feenstra2021/Raw Data/ANN Raw Data.xlsx",
+      "abspath": "/Users/shouryasaxena/Desktop/323/data/raw/feenstra2021/Raw Data/ANN Raw Data.xlsx",
+      "sha256": "4cd311d2a3b63ef7a06e7c34975bed6415556556a19c756ecadbfe3a461f609d",
+      "bytes": 107834,
+      "rows_out": 297,
+      "rows_dropped": 0
+    },
+    {
+      "source": "meltpoolnet",
+      "path": "data/raw/meltpoolnet/meltpoolnet_regression.csv",
+      "abspath": "/Users/shouryasaxena/Desktop/323/data/raw/meltpoolnet/meltpoolnet_regression.csv",
+      "sha256": "197b111bcb3c531d38c8dd7ea0d4e1f78c8b6b03e0fd900a5505c2b18414a4f6",
+      "bytes": 362459,
+      "rows_out": 1796,
+      "rows_dropped": 0
+    }
+  ],
+  "output": {
+    "path": "data/processed/tracks_v3.csv",
+    "sha256": "50eb458dd4914dbb97df9a488373c160353d81f4039f88e69939bcb585bdee04",
+    "rows": 4090,
+    "unique_param_groups": 2028
+  },
+  "counts_by_source_process_material": [
+    {
+      "source": "akhavan2023",
+      "process": "laser_powder_ded",
+      "material": "SS316L",
+      "n": 1997
+    },
+    {
+      "source": "feenstra2021",
+      "process": "laser_powder_ded",
+      "material": "HastelloyX",
+      "n": 99
+    },
+    {
+      "source": "feenstra2021",
+      "process": "laser_powder_ded",
+      "material": "IN625",
+      "n": 112
+    },
+    {
+      "source": "feenstra2021",
+      "process": "laser_powder_ded",
+      "material": "SS316L",
+      "n": 86
+    },
+    {
+      "source": "meltpoolnet",
+      "process": "ebeam_wire_ded",
+      "material": "Ti6Al4V",
+      "n": 39
+    },
+    {
+      "source": "meltpoolnet",
+      "process": "ebm",
+      "material": "IN718",
+      "n": 9
+    },
+    {
+      "source": "meltpoolnet",
+      "process": "ebm",
+      "material": "Ti6Al4V",
+      "n": 73
+    },
+    {
+      "source": "meltpoolnet",
+      "process": "laser_powder_ded",
+      "material": "IN718",
+      "n": 7
+    },
+    {
+      "source": "meltpoolnet",
+      "process": "laser_powder_ded",
+      "material": "K403 superalloy",
+      "n": 5
+    },
+    {
+      "source": "meltpoolnet",
+      "process": "laser_powder_ded",
+      "material": "SS316L",
+      "n": 6
+    },
+    {
+      "source": "meltpoolnet",
+      "process": "laser_powder_ded",
+      "material": "Ti6Al4V",
+      "n": 51
+    },
+    {
+      "source": "meltpoolnet",
+      "process": "lpbf",
+      "material": "4140 steel",
+      "n": 3
+    },
+    {
+      "source": "meltpoolnet",
+      "process": "lpbf",
+      "material": "AA7075",
+      "n": 2
+    },
+    {
+      "source": "meltpoolnet",
+      "process": "lpbf",
+      "material": "Al-2.5Fe",
+      "n": 25
+    },
+    {
+      "source": "meltpoolnet",
+      "process": "lpbf",
+      "material": "Al-C-Co-Fe-Mn-Ni",
+      "n": 24
+    },
+    {
+      "source": "meltpoolnet",
+      "process": "lpbf",
+      "material": "AlSi10Mg",
+      "n": 29
+    },
+    {
+      "source": "meltpoolnet",
+      "process": "lpbf",
+      "material": "CMSX-4",
+      "n": 9
+    },
+    {
+      "source": "meltpoolnet",
+      "process": "lpbf",
+      "material": "Cu10Sn",
+      "n": 35
+    },
+    {
+      "source": "meltpoolnet",
+      "process": "lpbf",
+      "material": "HCP Cu",
+      "n": 19
+    },
+    {
+      "source": "meltpoolnet",
+      "process": "lpbf",
+      "material": "Hastelloy X",
+      "n": 41
+    },
+    {
+      "source": "meltpoolnet",
+      "process": "lpbf",
+      "material": "IN625",
+      "n": 97
+    },
+    {
+      "source": "meltpoolnet",
+      "process": "lpbf",
+      "material": "IN718",
+      "n": 131
+    },
+    {
+      "source": "meltpoolnet",
+      "process": "lpbf",
+      "material": "IN738LC",
+      "n": 50
+    },
+    {
+      "source": "meltpoolnet",
+      "process": "lpbf",
+      "material": "Invar36",
+      "n": 18
+    },
+    {
+      "source": "meltpoolnet",
+      "process": "lpbf",
+      "material": "MS1-",
+      "n": 12
+    },
+    {
+      "source": "meltpoolnet",
+      "process": "lpbf",
+      "material": "SS17-4PH",
+      "n": 103
+    },
+    {
+      "source": "meltpoolnet",
+      "process": "lpbf",
+      "material": "SS304L",
+      "n": 6
+    },
+    {
+      "source": "meltpoolnet",
+      "process": "lpbf",
+      "material": "SS316L",
+      "n": 633
+    },
+    {
+      "source": "meltpoolnet",
+      "process": "lpbf",
+      "material": "Ti-45Al",
+      "n": 4
+    },
+    {
+      "source": "meltpoolnet",
+      "process": "lpbf",
+      "material": "Ti-49Al-2Cr-2Nb",
+      "n": 20
+    },
+    {
+      "source": "meltpoolnet",
+      "process": "lpbf",
+      "material": "Ti6242",
+      "n": 6
+    },
+    {
+      "source": "meltpoolnet",
+      "process": "lpbf",
+      "material": "Ti6Al4V",
+      "n": 295
+    },
+    {
+      "source": "meltpoolnet",
+      "process": "lpbf",
+      "material": "TiC/Inconel 718",
+      "n": 8
+    },
+    {
+      "source": "meltpoolnet",
+      "process": "lpbf",
+      "material": "Tungsten",
+      "n": 24
+    },
+    {
+      "source": "meltpoolnet",
+      "process": "lpbf",
+      "material": "WE43",
+      "n": 12
+    }
+  ],
+  "non_null_targets": {
+    "width_mm": 3404,
+    "height_mm": 2255,
+    "depth_mm": 3699,
+    "length_mm": 322
+  },
+  "flag_counts": {
+    "spot_unknown": 2324,
+    "feed_interpolated": 586,
+    "feed_extrapolated": 96,
+    "depth_zero": 66,
+    "missing_geometry": 39,
+    "source_excluded": 17,
+    "height_zero": 16,
+    "height_negative": 14,
+    "props_missing": 5
+  },
+  "flag_docs": {
+    "spot_unknown": "spot diameter not reported by the source",
+    "feed_interpolated": "powder feed converted rpm->g/min by linear interpolation in the source table",
+    "feed_extrapolated": "powder feed below the table range; extrapolated linearly through the origin",
+    "height_negative": "measured height < 0 (track surface below substrate); kept as reported",
+    "height_zero": "measured height == 0",
+    "depth_zero": "measured depth == 0 (no penetration; lack-of-fusion candidate)",
+    "missing_geometry": "one or more of width/height/depth missing in the source",
+    "source_excluded": "row tagged 'Excluded' by the source (no measurements; likely failed deposit)",
+    "props_missing": "source material property columns contained non-numeric placeholders"
+  }
+}
