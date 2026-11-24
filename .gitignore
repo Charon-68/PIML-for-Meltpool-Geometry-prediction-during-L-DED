@@ -6,3 +6,10 @@ runs/
 # raw data stays local (large / third-party licences); provenance is in data/manifest.json
 data/raw/
 data/interim/
+.env
+.env.*
+wandb/
+checkpoints/
+*.pt
+*.safetensors
+.claude/
