@@ -81,6 +81,7 @@ def main() -> None:
         "machines": [
             {"id": "meltio", "label": "Meltio M450 (laser-wire, uncalibrated)", "source": lab["source_name"],
              "feed": "wire", "default_spot_mm": 1.6, "default_wire_d_mm": lab["wire_d_mm"],
+             "default_eta": h["eta_prior"]["mu"],
              "note": f"zero-shot: eta borrowed from {lab['transfer_eta_from']}, catchment {lab['catchment_k0']}"},
             {"id": "trumpf", "label": "Trumpf TruLaser Cell 7040 (laser-powder, Feenstra 2021)",
              "source": "feenstra2021", "feed": "powder", "default_spot_mm": 2.0, "note": "fitted"},

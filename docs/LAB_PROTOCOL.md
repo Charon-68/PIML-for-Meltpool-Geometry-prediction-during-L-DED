@@ -56,3 +56,7 @@ uv run python scripts/predict_lab.py --config configs/lab.json --lab data/lab/me
 - **Wire vs powder:** the training data is powder-fed. Wire feed is converted to an equivalent mass feed (ρ·πd²/4·v_wire), and height comes from mass balance (h = 1.5·A/w) with a fitted catchment.
 - **Error is not only heat input:** on the public new-machine test, a single η correction fixed width but over-deepened pools. Part of the error is pool shape, so expect depth and width errors that partly trade off.
 - **Optimistic public numbers:** model variants were selected on the public test units, so those numbers are optimistic. The lab tracks are the only unbiased test.
+
+## Zero-shot sensitivity
+
+η is borrowed and nothing is calibrated, so the Meltio prediction is very uncertain. At 800 W, 10 mm/s, 1.6 mm spot and 20 mm/s of 1 mm wire, η = 0.17 → 0.5 moves the predicted width from 0.7 to 2.0 mm and the depth from about 0 to 0.7 mm. Calibration tracks are therefore essential, not optional. The web app's η slider shows this sensitivity.

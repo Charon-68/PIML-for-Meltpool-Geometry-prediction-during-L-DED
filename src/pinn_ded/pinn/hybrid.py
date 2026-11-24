@@ -404,7 +404,12 @@ class HybridPINN:
                           sp.sigma_m(idx, spot_sigma), spot_sigma)
         b = self.bank
         lpe = torch.log(v * sig / self.alpha0[mid])
-        lq = torch.log(sp.eta(idx, mid) * P / (b.k0[mid] * sig * b.dTm[mid]))
+        eta = sp.eta(idx, mid)
+        ov = getattr(self, "eta_override", None) or {}  # e.g. what-if eta for an uncalibrated machine (web app)
+        if ov:
+            eta = torch.where(torch.tensor([s in ov for s in g.source]),
+                              torch.tensor([float(ov.get(s, 0.0)) for s in g.source]), eta)
+        lq = torch.log(eta * P / (b.k0[mid] * sig * b.dTm[mid]))
         lf = torch.log(sp.f(idx))
         return sig, lpe, lq, lf, mid
 

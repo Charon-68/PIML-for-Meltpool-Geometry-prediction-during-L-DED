@@ -59,8 +59,16 @@ class Predictor:
                                   depth_mm=np.nan)])
 
     # ------------------------------------------------------------------ outputs
-    def predict(self, q: dict) -> dict:
+    def predict_geometry(self, q: dict) -> dict:
+        return self.predict(q, with_field=False)
+
+    def predict(self, q: dict, with_field: bool = True) -> dict:
         row = self._row(q)
+        m = next(x for x in self.meta["machines"] if x["id"] == q["machine"])
+        eta = q.get("eta") if m["feed"] == "wire" else None  # what-if eta, uncalibrated machine only
+        if eta is not None and not 0.02 <= float(eta) <= 1.0:
+            raise ValueError("eta must be in [0.02, 1]")
+        self.hybrid.eta_override = {m["source"]: float(eta)} if eta is not None else None
         p = self.hybrid.predict(row).iloc[0]
         F = features(row, self.meta["gbm_materials"], self.meta["gbm_sources"])
         gbm = {t: float(mdl.predict(F[cols])[0]) for t, (mdl, cols) in self.gbm.items()}
@@ -75,8 +83,10 @@ class Predictor:
             "material": row.material.iloc[0],
             "T_liquidus_K": float(b.props[int(mid)].Tl),
             "envelope": self._envelope(row),
+            "eta_used": float(eta) if eta is not None else None,
         }
-        out["field"] = self.field(sig, lpe, lq, lf, mid)
+        if with_field:
+            out["field"] = self.field(sig, lpe, lq, lf, mid)
         return out
 
     def _envelope(self, row: pd.DataFrame) -> dict:
@@ -93,8 +103,8 @@ class Predictor:
 
     @torch.no_grad()
     def field(self, sig, lpe, lq, lf, mid, n=72) -> dict:
-        """Temperature (K) on the top surface (xi, y) and on the transverse cross-section (y, z) through the widest
-        point of the pool, from the fitted PINN: T = T0 + Q (T_liq - T0) T*. Coordinates in mm."""
+        """Temperature (K) on the top surface (xi, y) and the peak temperature on the transverse cross-section (y, z)
+        (maximum over the laser passing, as a cut of the finished track shows), from the fitted PINN: T = T0 + Q (T_liq - T0) T*. Coordinates in mm."""
         model, b = self.hybrid.model, self.bank
         mf = b.feat[mid]
         w, d, _ = melt_pool_table(model, lpe, lq, lf, span=40.0, iters=24, mfeat=mf)
@@ -117,15 +127,18 @@ class Predictor:
         # top view: xi from +3 sigma ahead to a tail long enough to show the pool
         length = 4.0 + 3.0 * max(w, 1.0)
         xi_g = torch.linspace(3.0, -length, 2 * n)
-        y_top = torch.linspace(-1.6 * half, 1.6 * half, n)
+        view = max(1.6 * half, 3.0)  # at least 1.5 spot radii either side
+        y_top = torch.linspace(-view, view, n)
         XI, Y = torch.meshgrid(xi_g, y_top, indexing="ij")
         top = T_of(XI, Y, torch.zeros_like(XI))
         # cross-section at xi_w
-        zmax = max(1.8 * d, 0.6 * half, 0.5)
-        y_cs = torch.linspace(-1.6 * half, 1.6 * half, n)
+        zmax = max(1.8 * d, 0.8 * view)
+        y_cs = torch.linspace(-view, view, n)
         z_cs = torch.linspace(0.0, -zmax, n)
         Yc, Zc = torch.meshgrid(y_cs, z_cs, indexing="ij")
-        cs = T_of(torch.full_like(Yc, xi_w), Yc, Zc)
+        # what a metallographic cut of the finished track shows: the peak temperature each (y, z) reached
+        xi_s = torch.linspace(3.0, -length, 48)
+        cs = torch.stack([T_of(torch.full_like(Yc, float(x)), Yc, Zc) for x in xi_s]).amax(0)
         cap = 1.6 * float(b.props[int(mid)].Tl)  # the Gaussian source peak is singular-ish; clip for display
         r = lambda a: np.round(np.clip(a.numpy(), T0, cap), 1).tolist()  # noqa: E731
         return {
