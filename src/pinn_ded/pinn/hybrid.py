@@ -269,6 +269,11 @@ class HybridPINN:
         sigma_surf = torch.tensor(self.pc["surface_loss_sigma_mm"] * 1e-3)
         opt = torch.optim.Adam([{"params": self.model.parameters(), "lr": c["lr_net"]},
                                 {"params": sp.parameters(), "lr": c["lr_src"]}])
+        sched = None
+        if c.get("lr_schedule") == "cosine":  # decay both groups to lr_min_frac x lr; default: constant LR
+            fmin, n_steps = c.get("lr_min_frac", 0.05), c["steps"]
+            sched = torch.optim.lr_scheduler.LambdaLR(
+                opt, lambda s: fmin + (1 - fmin) * 0.5 * (1 + math.cos(math.pi * min(s, n_steps) / n_steps)))
         t0 = time.time()
         for step in range(1, c["steps"] + 1):
             sig, lpe, lq, lf = self._dimless(sp, idx, P, v, spot_sigma, mid)
@@ -328,8 +333,11 @@ class HybridPINN:
             loss.backward()
             torch.nn.utils.clip_grad_norm_(list(self.model.parameters()) + list(sp.parameters()), c["grad_clip"])
             opt.step()
+            if sched is not None:
+                sched.step()
             if metrics is not None and (step % c["log_every"] == 0 or step == 1):
                 metrics.write(dict(unit=tag, step=step, loss=loss.item(), geo=float(l_geo), pde=l_pde.item(),
+                                   lr_scale=opt.param_groups[0]["lr"] / c["lr_net"],
                                    anchor=l_anc.item(), melt=l_melt.item(), eta_prior=l_prior.item(),
                                    bc=float(l_bc), pde_data=float(l_pd), rw_rms=float(rw.pow(2).mean().sqrt()),
                                    wall_s=time.time() - t0, **{f"{s}_{k}": v for s, d in sp.as_dict().items()
