@@ -396,3 +396,55 @@ The data-informed PINN works and is physically well-behaved:
 Its clearest advantage is a stable physics-based geometry model that calibrates from 3–10 tracks on a new machine. Remaining gaps:
 - **Height:** the mass balance is the weakest output.
 - **Same-machine multi-alloy data** beats every physics model. That argues for multi-material conditioning as the next PINN step.
+
+## hybrid_mm_v1 — multi-material data-informed PINN
+
+- **Run:** `runs/20261124-225045_hybrid_mm_v1` at commit `c093be2`. The backbone is `runs/20261124-222846_pinn_mm_v1` (SS316L, IN625 and Hastelloy X, conditioned on a 5-dim material descriptor).
+- **Setup:** v4 regularisers and η shared per machine across alloys.
+  - Auxiliary data goes into training the same way as for L1_gbm_aux: all Feenstra data in learning-curve and extrapolation units, and only Feenstra IN625 and Hastelloy X in cross-machine units.
+  - The isotherm loss uses a minibatch of 96 parameter sets per step.
+- **Units:** the same 24 units as v4, plus cross-machine k = 0, which is newly possible because Feenstra's η is learned from its other alloys.
+- **No-melt rate:** zero predicted no-melt pools in every unit (v4: 4.6% on the new machine).
+
+MAE in mm on matched units (`compare_matched.py`, 23 units shared with v4, v3 and data_eff_pinn_v2; k = 0 against data_eff_pinn_v2 only):
+
+| Unit | Target | ET | hybrid v3 | hybrid v4 | **mm hybrid** | GBM target | GBM + aux |
+|---|---|---|---|---|---|---|---|
+| new machine, k = 0 | depth | 0.685 | – | – | 0.164 | 0.403 | **0.138** |
+| new machine, k = 0 | width | 0.575 | – | – | 0.674 | 1.165 | **0.299** |
+| new machine, k = 0 | height | 0.565 | – | – | 0.270 | 0.228 | **0.177** |
+| new machine, k = 3 | depth | 0.228 | 0.740 | 0.270 | 0.155 | 0.303 | **0.125** |
+| new machine, k = 3 | width | 0.500 | 0.766 | 0.335 | 0.374 | 0.646 | **0.269** |
+| new machine, k = 3 | height | 0.376 | 0.364 | 0.610 | 0.237 | 0.240 | **0.143** |
+| new machine, k = 10 | depth | 0.174 | 0.198 | 0.170 | 0.158 | 0.183 | **0.097** |
+| new machine, k = 10 | width | 0.637 | 0.401 | 0.550 | 0.541 | 0.355 | **0.241** |
+| new machine, k = 10 | height | 0.369 | 0.276 | 1.027 | 0.262 | 0.175 | **0.127** |
+| learning curve, all | width | 0.186 | 0.187 | 0.196 | 0.686\* | 0.096 | 0.096 |
+| extrapolation, high feed | width | 0.208 | 0.377 | 0.347 | 1.216\* | 0.183 | 0.142 |
+
+\* These two cells come from units whose fit diverged; see below.
+
+### What this says
+
+1. **Other alloys calibrate the new machine.** With no Feenstra 316L track at all (k = 0):
+   - depth error falls from 0.685 (Eagar–Tsai) to 0.164 and height from 0.565 to 0.270;
+   - width gets worse (0.674).
+2. **Best physics-based model at k = 3 and k = 10 for depth and height.**
+   - k = 3 depth is 0.155 vs 0.270 for v4; k = 10 height is 0.262 vs 1.027.
+   - Width is about the same as v4.
+3. **GBM + aux is still best** in every new-machine cell.
+4. **Fitted parameters are consistent:**
+   - Feenstra η is 0.16–0.19 in 23 of 24 units;
+   - Akhavan η is about 0.42 (v4: about 0.31);
+   - liquid-conductivity factor f is about 2–3.
+5. **Optimisation is unstable.** In 2 of 24 units the loss spiked in the last 100 steps:
+   - learning-curve all, fold 3: training loss 0.16 → 1.21, Feenstra η 0.17 → 0.58;
+   - extrapolation high-feed: training loss 0.15 → 0.76.
+
+   The final parameters were evaluated at the spike, so width is over-predicted by 2–3×. Smaller spikes appear mid-training in other units. The likely cause is the minibatched isotherm loss with a constant learning rate and no decay.
+   - Excluding fold 3, learning-curve-all MAE is width 0.185 / depth 0.093 / height 0.231, against v4's 0.196 / 0.080 / 0.272.
+   - The divergence is visible in the training loss alone (`train_metrics.jsonl`), not only in test error.
+
+### Caveat on model selection
+
+The same caveat as v1–v4 applies. A fix for the instability, such as a learning-rate decay, would be chosen after seeing these units, so it is biased the same way.
