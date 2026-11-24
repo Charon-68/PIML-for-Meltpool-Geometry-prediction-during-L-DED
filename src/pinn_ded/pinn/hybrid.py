@@ -27,7 +27,7 @@ from torch import nn
 
 from pinn_ded.pinn.geometry import melt_pool_table
 from pinn_ded.pinn.pool import make_pool, sample_params
-from pinn_ded.pinn.thermal import Physics, Properties, ThermalPINN, et_field_and_grad
+from pinn_ded.pinn.thermal import MaterialBank, MultiPhysics, Physics, Properties, ThermalPINN, et_field_and_grad
 
 
 def _logit(p: float) -> float:
@@ -86,7 +86,7 @@ class SourceParams(nn.Module):
 def aggregate(df: pd.DataFrame) -> pd.DataFrame:
     """One row per parameter set (repeats averaged), as in the closed-form calibration."""
     return df.groupby("param_group").agg(
-        source=("source", "first"), P_W=("P_W", "first"), v_mm_s=("v_mm_s", "first"),
+        source=("source", "first"), material=("material", "first"), P_W=("P_W", "first"), v_mm_s=("v_mm_s", "first"),
         spot_d_mm=("spot_d_mm", "first"), powder_feed_g_min=("powder_feed_g_min", "first"),
         w=("width_mm", "mean"), d=("depth_mm", "mean"), h=("height_mm", "mean")).reset_index()
 
@@ -96,15 +96,22 @@ class HybridPINN:
         """cfg: hybrid section of the experiment config; pinn_run_cfg: config of the v1 PINN run."""
         self.cfg, self.pc, self.log = cfg, pinn_run_cfg, log
         rg = pinn_run_cfg["ranges"]
-        self.model = ThermalPINN(**pinn_run_cfg["model"], log_pe_range=tuple(map(math.log, rg["pe"])),
+        pc = pinn_run_cfg
+        multi = "materials" in pc
+        bank = MaterialBank(pc["materials"] if multi else [pc["material"]], pc["T0_K"], pc["mush_min_K"])
+        if not multi:  # legacy single-material run: keep its exact reference state (T_ref_K) -> identical physics
+            ph = Physics(Properties(pc["material"], pc["mush_min_K"]), pc["T0_K"], pc["T_ref_K"], 0.0, 0.0)
+            bank.k0 = torch.tensor([ph.k0], dtype=torch.float32)
+            bank.rc0 = torch.tensor([ph.rho0 * ph.cp0], dtype=torch.float32)
+        self.bank = bank
+        self.model = ThermalPINN(**pc["model"], log_pe_range=tuple(map(math.log, rg["pe"])),
                                  log_q_range=tuple(map(math.log, rg["q"])),
-                                 log_f_range=tuple(map(math.log, rg["f_liq"])))
+                                 log_f_range=tuple(map(math.log, rg["f_liq"])),
+                                 n_mat_feat=MaterialBank.N_FEAT if multi else 0)
         self.model.load_state_dict(copy.deepcopy(init_state))
-        props = Properties(pinn_run_cfg["material"], pinn_run_cfg["mush_min_K"])
-        self.phys = Physics(props, pinn_run_cfg["T0_K"], pinn_run_cfg["T_ref_K"], pinn_run_cfg["h_conv_W_m2K"],
-                            pinn_run_cfg["emissivity"])
-        self.alpha0 = self.phys.k0 / (self.phys.rho0 * self.phys.cp0)
-        self.rho_room = float(props._solid(props.crho, torch.tensor(298.15)))
+        self.phys = MultiPhysics(bank, pc["h_conv_W_m2K"], pc["emissivity"])
+        self.alpha0 = bank.k0 / bank.rc0  # per material
+        self.rho_room = np.array([float(p._solid(p.crho, torch.tensor(298.15))) for p in bank.props])
         self.params: dict | None = None
         self.catchment: dict[str, float] = {}
         self.transfer: dict[str, str] = {}
@@ -114,16 +121,18 @@ class HybridPINN:
         idx = torch.tensor([sources.index(s) for s in g.source], dtype=torch.long)
         t = lambda c: torch.tensor(g[c].values, dtype=torch.float32)  # noqa: E731
         spot_sigma = torch.nan_to_num(t("spot_d_mm") * self.cfg["spot_d_to_sigma"] * 1e-3, nan=1e-3)
-        return idx, t("P_W"), t("v_mm_s") * 1e-3, spot_sigma
+        mid = self.bank.index(g.material)
+        return idx, t("P_W"), t("v_mm_s") * 1e-3, spot_sigma, mid
 
-    def _dimless(self, sp: SourceParams, idx, P, v, spot_sigma):
+    def _dimless(self, sp: SourceParams, idx, P, v, spot_sigma, mid):
+        b = self.bank
         sig = sp.sigma_m(idx, spot_sigma)
-        lpe = torch.log(v * sig / self.alpha0)
-        lq = torch.log(sp.eta(idx) * P / (self.phys.k0 * sig * self.phys.dTm))
+        lpe = torch.log(v * sig / self.alpha0[mid])
+        lq = torch.log(sp.eta(idx) * P / (b.k0[mid] * sig * b.dTm[mid]))
         lf = torch.log(sp.f(idx))
         return sig, lpe, lq, lf
 
-    def _iso_residuals(self, sig, lpe, lq, lf, W, D, dmask):
+    def _iso_residuals(self, sig, lpe, lq, lf, W, D, dmask, mid):
         """Isotherm residuals at the measured pool edges.
 
         geo_loss = "logT":   r = log(Q * max_xi T*) at the measured edge (temperature space).
@@ -141,22 +150,24 @@ class HybridPINN:
         xi = 3.0 - (L[:, None] + 3.0) * s[None, :]  # from +3 back to -L
         rep = lambda a: a[:, None].expand(n, nx)  # noqa: E731
         Q = torch.exp(lq)
+        mf = self.bank.feat[mid]
+        mfg = mf[:, None, :]
         if self.cfg.get("geo_loss", "logT") == "logT":
-            Tw = self.model.temperature(xi, rep(hw), torch.zeros(n, nx), rep(lpe), rep(lq), rep(lf)).amax(1)
-            Td = self.model.temperature(xi, torch.zeros(n, nx), rep(-dd), rep(lpe), rep(lq), rep(lf)).amax(1)
+            Tw = self.model.temperature(xi, rep(hw), torch.zeros(n, nx), rep(lpe), rep(lq), rep(lf), mfg).amax(1)
+            Td = self.model.temperature(xi, torch.zeros(n, nx), rep(-dd), rep(lpe), rep(lq), rep(lf), mfg).amax(1)
             return torch.log(Q * Tw + 1e-12), torch.log(Q * Td + 1e-12)[dmask]
         with torch.no_grad():  # locate the trailing position of the maximum on each edge line
-            jw = self.model.temperature(xi, rep(hw), torch.zeros(n, nx), rep(lpe), rep(lq), rep(lf)).argmax(1)
-            jd = self.model.temperature(xi, torch.zeros(n, nx), rep(-dd), rep(lpe), rep(lq), rep(lf)).argmax(1)
+            jw = self.model.temperature(xi, rep(hw), torch.zeros(n, nx), rep(lpe), rep(lq), rep(lf), mfg).argmax(1)
+            jd = self.model.temperature(xi, torch.zeros(n, nx), rep(-dd), rep(lpe), rep(lq), rep(lf), mfg).argmax(1)
         ar = torch.arange(n)
         xw, xd = xi[ar, jw].detach(), xi[ar, jd].detach()
         floor = self.cfg.get("newton_grad_floor", 1e-6)
         y = hw.clone() if hw.requires_grad else hw.clone().requires_grad_(True)
-        Tw = self.model.temperature(xw, y, torch.zeros(n), lpe, lq, lf)
+        Tw = self.model.temperature(xw, y, torch.zeros(n), lpe, lq, lf, mf)
         gy = torch.autograd.grad(Tw.sum(), y, create_graph=True)[0]
         rw = (Q * Tw - 1.0) / (Q * gy.abs().clamp_min(floor)) / hw
         z = (-dd).clone() if dd.requires_grad else (-dd).clone().requires_grad_(True)
-        Td = self.model.temperature(xd, torch.zeros(n), z, lpe, lq, lf)
+        Td = self.model.temperature(xd, torch.zeros(n), z, lpe, lq, lf, mf)
         gz = torch.autograd.grad(Td.sum(), z, create_graph=True)[0]
         rd = (Q * Td - 1.0) / (Q * gz.abs().clamp_min(floor)) / dd.clamp_min(1e-6)
         return rw, rd[dmask]
@@ -181,15 +192,18 @@ class HybridPINN:
                 continue
             v, spot = v_mm * 1e-3, d_mm * self.cfg["spot_d_to_sigma"] * 1e-3
             idx = torch.full((len(P),), sources.index(src), dtype=torch.long)
-            sig, lpe, lq, lf = self._dimless(sp, idx, P, v, spot)
+            mats = self._src_mats[src]
+            mid = mats[self._rand_mid(len(mats), len(P), gen)]
+            sig, lpe, lq, lf = self._dimless(sp, idx, P, v, spot, mid)
             m = len(P)
             xi = torch.linspace(3.0, -12.0, nx)[None, :].expand(m, nx)
             rep = lambda a: a[:, None].expand(m, nx)  # noqa: E731
-            Tpk = self.model.temperature(xi, torch.zeros(m, nx), torch.zeros(m, nx), rep(lpe), rep(lq), rep(lf)).amax(1)
+            Tpk = self.model.temperature(xi, torch.zeros(m, nx), torch.zeros(m, nx), rep(lpe), rep(lq), rep(lf),
+                                         self.bank.feat[mid][:, None, :]).amax(1)
             terms.append(torch.relu(math.log(1.0 + margin) - torch.log(torch.exp(lq) * Tpk + 1e-12)) ** 2)
         return torch.cat(terms).mean() if terms else torch.tensor(0.0)
 
-    def _data_collocation(self, sig, lpe, lq, lf, W, D, rows, gen):
+    def _data_collocation(self, sig, lpe, lq, lf, W, D, rows, gen, mid):
         """Interior points around selected measured pools, with G precomputed at those (detached) Pe."""
         k = self.cfg["pde_points_per_row"]
         r_scale = (torch.maximum(W / sig, D / sig) + 1.0)[rows].detach()
@@ -204,7 +218,15 @@ class HybridPINN:
         keep = Gd[:, 0] > 1e-10
         return (xi[keep].float(), y[keep].float(), z[keep].float(), lpe_r[keep],
                 lq[rows].detach().repeat_interleave(k)[keep], lf[rows].detach().repeat_interleave(k)[keep],
-                Gd[keep, 0].float(), Gd[keep, 1:].float())
+                Gd[keep, 0].float(), Gd[keep, 1:].float(), mid[rows].repeat_interleave(k)[keep])
+
+    @staticmethod
+    def _rand_mid(n_mat: int, n: int, gen) -> torch.Tensor:
+        """Random material indices; draws nothing when there is one material (keeps the RNG stream, and so
+        single-material results, identical to the pre-multi-material code)."""
+        if n_mat == 1:
+            return torch.zeros(n, dtype=torch.long)
+        return torch.randint(n_mat, (n,), generator=gen)
 
     # ------------------------------------------------------------------ fit / predict
     def fit(self, train: pd.DataFrame, metrics=None, tag: str = "") -> dict:
@@ -215,7 +237,10 @@ class HybridPINN:
         n_groups = g.source.value_counts().to_dict()
         sp = SourceParams(sources, {s: s in c["learn_sigma_sources"] for s in sources}, c["init"], c["bounds"],
                           c["learn_f"])
-        idx, P, v, spot_sigma = self._tensors(g, sources)
+        idx, P, v, spot_sigma, mid = self._tensors(g, sources)
+        self._src_mats = {s: torch.tensor(sorted(set(mid[torch.tensor((g.source == s).values)].tolist())))
+                          for s in sources}
+        n_mat = len(self.bank.names)
         W = torch.tensor(g.w.values * 1e-3, dtype=torch.float32)
         D = torch.tensor(np.nan_to_num(g.d.values) * 1e-3, dtype=torch.float32)
         dmask = D > c["depth_min_mm"] * 1e-3
@@ -246,8 +271,8 @@ class HybridPINN:
                                 {"params": sp.parameters(), "lr": c["lr_src"]}])
         t0 = time.time()
         for step in range(1, c["steps"] + 1):
-            sig, lpe, lq, lf = self._dimless(sp, idx, P, v, spot_sigma)
-            rw, rd = self._iso_residuals(sig, lpe, lq, lf, W, D, dmask)
+            sig, lpe, lq, lf = self._dimless(sp, idx, P, v, spot_sigma, mid)
+            rw, rd = self._iso_residuals(sig, lpe, lq, lf, W, D, dmask, mid)
             if c.get("geo_loss", "logT") == "newton":  # Huber: Newton steps far from the edge are only a direction
                 hub = lambda r: torch.nn.functional.huber_loss(r, torch.zeros_like(r), delta=c["huber_delta"])  # noqa: E731
                 l_geo = hub(rw) + (hub(rd) if len(rd) else 0.0)
@@ -260,7 +285,8 @@ class HybridPINN:
                 ai = torch.randint(len(pool["int"]["G"]), (na,), generator=gen)
                 lq_a, lf_a = sample_params(na, self.pc, gen)
                 Pa = pool["int"]
-                args_a = (Pa["xi"][ai], Pa["y"][ai], Pa["z"][ai], Pa["lpe"][ai], lq_a, lf_a)
+                mf_a = self.bank.feat[self._rand_mid(n_mat, na, gen)]
+                args_a = (Pa["xi"][ai], Pa["y"][ai], Pa["z"][ai], Pa["lpe"][ai], lq_a, lf_a, mf_a)
                 with torch.no_grad():
                     B0 = anchor.correction(*args_a)
                 l_anc = ((self.model.correction(*args_a) - B0) ** 2).mean()
@@ -281,12 +307,13 @@ class HybridPINN:
                 lq_i, lf_i = sample_params(bi, self.pc, gen)
                 lq_s, lf_s = sample_params(bs, self.pc, gen)
                 Pp, S = pool["int"], pool["surf"]
+                mi, ms = self._rand_mid(n_mat, bi, gen), self._rand_mid(n_mat, bs, gen)
                 l_pde = (self.phys.interior(self.model, Pp["xi"][ii], Pp["y"][ii], Pp["z"][ii], Pp["lpe"][ii], lq_i,
-                                            lf_i, Pp["G"][ii], Pp["dG"][ii]) ** 2).mean()
+                                            lf_i, Pp["G"][ii], Pp["dG"][ii], mi) ** 2).mean()
                 l_bc = (self.phys.surface(self.model, S["xi"][si], S["y"][si], S["lpe"][si], lq_s, lf_s, S["G"][si],
-                                          S["dG"][si], sigma_surf) ** 2).mean()
+                                          S["dG"][si], sigma_surf, ms) ** 2).mean()
                 rows = torch.randint(len(g), (min(c["pde_rows_per_step"], len(g)),), generator=gen)
-                col = self._data_collocation(sig, lpe, lq, lf, W, D, rows, gen)
+                col = self._data_collocation(sig, lpe, lq, lf, W, D, rows, gen, mid)
                 l_pd = (self.phys.interior(self.model, *col) ** 2).mean()
                 loss = loss + lam * (l_pde + l_bc + l_pd)
             if not torch.isfinite(loss):
@@ -315,7 +342,8 @@ class HybridPINN:
 
     def _h_base(self, g, w_mm):
         mdot = g.powder_feed_g_min.values / 1000.0 / 60.0
-        area = mdot / (self.rho_room * g.v_mm_s.values * 1e-3)
+        rho = self.rho_room[self.bank.index(g.material).numpy()]
+        area = mdot / (rho * g.v_mm_s.values * 1e-3)
         return 1.5 * area / (np.maximum(w_mm, self.cfg["h_width_floor_mm"]) * 1e-3) * 1e3
 
     @torch.no_grad()
@@ -323,15 +351,17 @@ class HybridPINN:
         sp, sources = self._sp, self._sources
         src_eff = [s if s in sources else self.transfer[s] for s in g.source]
         idx = torch.tensor([sources.index(s) for s in src_eff], dtype=torch.long)
-        _, P, v, spot_sigma = self._tensors(g, sources + [s for s in g.source.unique() if s not in sources])
+        _, P, v, spot_sigma, mid = self._tensors(g, sources + [s for s in g.source.unique() if s not in sources])
         sig = torch.where(torch.tensor([self.params[s]["sigma_mm"] is not None and s == o
                                         for s, o in zip(src_eff, g.source)]),
                           sp.sigma_m(idx, spot_sigma), spot_sigma)
-        lpe = torch.log(v * sig / self.alpha0)
-        lq = torch.log(sp.eta(idx) * P / (self.phys.k0 * sig * self.phys.dTm))
+        b = self.bank
+        lpe = torch.log(v * sig / self.alpha0[mid])
+        lq = torch.log(sp.eta(idx) * P / (b.k0[mid] * sig * b.dTm[mid]))
         lf = torch.log(sp.f(idx))
         self.model.eval()
-        w, d, _ = melt_pool_table(self.model, lpe, lq, lf, span=self.cfg["span"], iters=self.cfg["iters"])
+        w, d, _ = melt_pool_table(self.model, lpe, lq, lf, span=self.cfg["span"], iters=self.cfg["iters"],
+                                  mfeat=b.feat[mid])
         self.model.train()
         return pd.DataFrame({"param_group": g.param_group.values, "w": (w * sig).numpy() * 1e3,
                              "d": (d * sig).numpy() * 1e3})

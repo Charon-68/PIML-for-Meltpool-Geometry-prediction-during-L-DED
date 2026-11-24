@@ -89,6 +89,11 @@ def main() -> None:
             log.info("unit %s: train %d rows, %.0fs, params %s", tag, len(train), info["fit_seconds"],
                      json.dumps(info["params"]))
 
+    def with_aux(train, aux):
+        """Optionally add the auxiliary dataset (other alloys / machine) to training, mirroring L1_gbm_aux:
+        all of it in learning-curve / extrapolation units, only the non-target alloys in cross-machine units."""
+        return pd.concat([train, aux]) if cfg.get("aux_in_training") else train
+
     rng = np.random.default_rng(cfg["seed"])  # replayed draw sequence (see module docstring)
     lc = cfg["learning_curve"]
     gkf = GroupKFold(n_splits=lc["n_folds"], shuffle=True, random_state=cfg["seed"])
@@ -105,7 +110,8 @@ def main() -> None:
                 if args.quick and (n_quick >= 1):
                     continue
                 n_quick += 1
-                run_unit("learning_curve", n, rep, fold, tr_pool[tr_pool.param_group.isin(chosen)], test)
+                run_unit("learning_curve", n, rep, fold, with_aux(tr_pool[tr_pool.param_group.isin(chosen)], aux_all),
+                         test)
 
     g = tgt.groupby("param_group").agg(E=("P_W", "first"), v=("v_mm_s", "first"), f=("powder_feed_g_min", "first"))
     g["E"], g["F"] = g.E / g.v, g.f / g.v
@@ -113,7 +119,8 @@ def main() -> None:
     split_sets = {"high_E": g.index[g.E >= g.E.quantile(1 - q)], "low_E": g.index[g.E <= g.E.quantile(q)],
                   "high_feed": g.index[g.F >= g.F.quantile(1 - q)], "low_feed": g.index[g.F <= g.F.quantile(q)]}
     for name, held in (list(split_sets.items())[:1] if args.quick else split_sets.items()):
-        run_unit("extrapolation", name, 0, 0, tgt[~tgt.param_group.isin(held)], tgt[tgt.param_group.isin(held)])
+        run_unit("extrapolation", name, 0, 0, with_aux(tgt[~tgt.param_group.isin(held)], aux_all),
+                 tgt[tgt.param_group.isin(held)])
 
     cm = cfg["cross_machine"]
     t316 = aux_all[aux_all.material == mat]
@@ -126,7 +133,7 @@ def main() -> None:
             if k not in cm["run_k"] or rep >= cm["run_repeats"] or (args.quick and nq >= 1):
                 continue
             nq += 1
-            train = pd.concat([tgt, t316[t316.param_group.isin(calib)]])
+            train = with_aux(pd.concat([tgt, t316[t316.param_group.isin(calib)]]), aux_all[aux_all.material != mat])
             run_unit("cross_machine", k, rep, 0, train, t316[~t316.param_group.isin(calib)],
                      transfer={cm["test_source"]: cfg["target_source"]})
 
