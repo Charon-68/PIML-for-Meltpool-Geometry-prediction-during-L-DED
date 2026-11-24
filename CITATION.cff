@@ -1,0 +1,20 @@
+cff-version: 1.2.0
+message: "If you use this work, please cite it as below."
+title: "Physics-Informed Machine Learning for Melt-Pool Geometry Prediction in Laser Directed Energy Deposition"
+type: software
+authors:
+  - name: "ME 323 Group 2"
+date-released: "2026-11-25"
+keywords:
+  - physics-informed neural networks
+  - PINN
+  - additive manufacturing
+  - directed energy deposition
+  - melt pool
+  - Eagar-Tsai
+  - SS316L
+abstract: >-
+  A physics-informed neural network that satisfies the steady heat equation in the laser frame (temperature-dependent
+  properties, latent heat, surface losses) and is fine-tuned so its liquidus isotherm matches measured melt-pool
+  width and depth. Benchmarked against Eagar-Tsai and gradient-boosted trees on 2,294 public L-DED tracks, with a
+  lab-validation protocol for a Meltio M450 and a deployed web application.

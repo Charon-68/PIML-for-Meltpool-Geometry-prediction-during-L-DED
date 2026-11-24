@@ -1,7 +1,7 @@
 [project]
 name = "pinn-ded"
 version = "0.1.0"
-description = "Add your description here"
+description = "Physics-informed ML (PINN + Eagar-Tsai) for melt-pool geometry prediction in laser directed energy deposition"
 authors = [
     { name = "shourya", email = "shouryasaxena002@gmail.com" }
 ]
