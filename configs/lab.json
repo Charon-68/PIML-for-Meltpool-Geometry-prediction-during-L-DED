@@ -1,0 +1,23 @@
+{
+  "data": "data/processed/tracks_v3.csv",
+  "train_sources": ["akhavan2023", "feenstra2021"],
+  "model_config": "configs/hybrid_mm_v2.json",
+  "variant_index": 0,
+  "seed": 0,
+  "threads": 6,
+  "mape_min_mm": 0.05,
+  "gbm": {"max_iter": 400, "learning_rate": 0.05, "max_leaf_nodes": 15, "min_samples_leaf": 10, "l2_regularization": 1.0},
+  "lab": {
+    "source_name": "meltio_lab",
+    "material": "SS316L",
+    "wire_d_mm": 1.0,
+    "transfer_eta_from": "feenstra2021",
+    "catchment_k0": 1.0
+  },
+  "_notes": {
+    "model": "frozen hybrid_mm_v2 (multi-material PINN, cosine LR, shared eta per machine). For a single-alloy lab machine mm v4's centred offset is identically zero, so v2 == v4 here.",
+    "wire_d_mm": "default Meltio 316L wire diameter - CHECK against the spool actually used; per-row wire_d_mm overrides",
+    "transfer_eta_from": "k = 0 assumption only: Feenstra (kW, mm-spot laser-powder DED) is the closest public machine; calibration tracks replace it",
+    "catchment_k0": "wire deposition is ~100% mass-efficient; with calibration tracks the catchment is fitted"
+  }
+}

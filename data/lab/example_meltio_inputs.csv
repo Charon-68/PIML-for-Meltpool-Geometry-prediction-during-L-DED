@@ -1,0 +1,6 @@
+track_id,P_W,v_mm_s,spot_d_mm,wire_feed_mm_s,calib
+example_01,600,10,1.6,15,0
+example_02,800,10,1.6,20,0
+example_03,1000,10,1.6,25,0
+example_04,800,5,1.6,10,0
+example_05,800,20,1.6,40,0
