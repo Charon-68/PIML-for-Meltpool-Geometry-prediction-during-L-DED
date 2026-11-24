@@ -62,7 +62,11 @@ class SourceParams(nn.Module):
         return self._val("eta", self.r_eta, idx)
 
     def f(self, idx):
-        return self._val("f", self.r_f, idx) if self.learn_f else torch.ones(len(idx))
+        if not self.learn_f:
+            return torch.ones(len(idx))
+        val = self._val("f", self.r_f, idx)
+        mask = getattr(self, "f_fixed", None)  # sources with too little data keep f = 1
+        return torch.where(mask[idx], torch.ones_like(val), val) if mask is not None else val
 
     def sigma_m(self, idx, spot_sigma_m):
         learned = self._val("sigma_mm", self.r_sigma, idx) * 1e-3
@@ -162,18 +166,28 @@ class HybridPINN:
         n, nx, margin = self.cfg["n_melt"], 48, self.cfg["melt_margin"]
         terms = []
         for src, box in boxes.items():
-            u = torch.rand(n, 3, generator=gen)
+            u = torch.rand(8 * n, 3, generator=gen)  # oversample, then keep settings inside the envelope
             lu = lambda lo_hi, x: math.log(lo_hi[0]) + x * (math.log(lo_hi[1]) - math.log(lo_hi[0]))  # noqa: E731
             P = torch.exp(lu(box["P_W"], u[:, 0]))
-            v = torch.exp(lu(box["v_mm_s"], u[:, 1])) * 1e-3
-            spot = torch.exp(lu(box.get("spot_d_mm", [1.0, 1.0]), u[:, 2])) * self.cfg["spot_d_to_sigma"] * 1e-3
-            idx = torch.full((n,), sources.index(src), dtype=torch.long)
+            v_mm = torch.exp(lu(box["v_mm_s"], u[:, 1]))
+            d_mm = torch.exp(lu(box.get("spot_d_mm", [1.0, 1.0]), u[:, 2]))
+            if src in self._psi_min:
+                d_eff = d_mm if src not in self.cfg["learn_sigma_sources"] else torch.ones_like(d_mm)
+                keep = (P / torch.sqrt(v_mm * d_eff**3)) >= self._psi_min[src]
+                P, v_mm, d_mm = P[keep][:n], v_mm[keep][:n], d_mm[keep][:n]
+            else:
+                P, v_mm, d_mm = P[:n], v_mm[:n], d_mm[:n]
+            if len(P) == 0:
+                continue
+            v, spot = v_mm * 1e-3, d_mm * self.cfg["spot_d_to_sigma"] * 1e-3
+            idx = torch.full((len(P),), sources.index(src), dtype=torch.long)
             sig, lpe, lq, lf = self._dimless(sp, idx, P, v, spot)
-            xi = torch.linspace(3.0, -12.0, nx)[None, :].expand(n, nx)
-            rep = lambda a: a[:, None].expand(n, nx)  # noqa: E731
-            Tpk = self.model.temperature(xi, torch.zeros(n, nx), torch.zeros(n, nx), rep(lpe), rep(lq), rep(lf)).amax(1)
+            m = len(P)
+            xi = torch.linspace(3.0, -12.0, nx)[None, :].expand(m, nx)
+            rep = lambda a: a[:, None].expand(m, nx)  # noqa: E731
+            Tpk = self.model.temperature(xi, torch.zeros(m, nx), torch.zeros(m, nx), rep(lpe), rep(lq), rep(lf)).amax(1)
             terms.append(torch.relu(math.log(1.0 + margin) - torch.log(torch.exp(lq) * Tpk + 1e-12)) ** 2)
-        return torch.cat(terms).mean()
+        return torch.cat(terms).mean() if terms else torch.tensor(0.0)
 
     def _data_collocation(self, sig, lpe, lq, lf, W, D, rows, gen):
         """Interior points around selected measured pools, with G precomputed at those (detached) Pe."""
@@ -198,6 +212,7 @@ class HybridPINN:
         g = aggregate(train)
         g = g[g.w.notna() & (g.w > 0)].reset_index(drop=True)
         sources = sorted(g.source.unique())
+        n_groups = g.source.value_counts().to_dict()
         sp = SourceParams(sources, {s: s in c["learn_sigma_sources"] for s in sources}, c["init"], c["bounds"],
                           c["learn_f"])
         idx, P, v, spot_sigma = self._tensors(g, sources)
@@ -215,6 +230,17 @@ class HybridPINN:
             for prm in anchor.parameters():
                 prm.requires_grad_(False)
         boxes = {s: c["machine_boxes"][s] for s in sources if w_melt > 0 and s in c.get("machine_boxes", {})}
+        if c["learn_f"]:
+            sp.f_fixed = torch.tensor([n_groups.get(s, 0) < c.get("f_min_groups", 0) for s in sources])
+        # melting envelope: only require melting at settings at least as energetic as the weakest successful
+        # training track of that source, measured by psi = P / sqrt(v d^3) (d = 1 where the spot is unknown)
+        self._psi_min = {}
+        if c.get("melt_envelope", False):
+            for s in boxes:
+                gs = g[g.source == s]
+                d = gs.spot_d_mm.values if s not in c["learn_sigma_sources"] else np.ones(len(gs))
+                self._psi_min[s] = float(np.min(gs.P_W.values / np.sqrt(gs.v_mm_s.values * d**3)))
+        eta_prior = c.get("eta_prior")
         sigma_surf = torch.tensor(self.pc["surface_loss_sigma_mm"] * 1e-3)
         opt = torch.optim.Adam([{"params": self.model.parameters(), "lr": c["lr_net"]},
                                 {"params": sp.parameters(), "lr": c["lr_src"]}])
@@ -239,9 +265,15 @@ class HybridPINN:
                     B0 = anchor.correction(*args_a)
                 l_anc = ((self.model.correction(*args_a) - B0) ** 2).mean()
                 loss = loss + w_anchor * l_anc
-            if boxes:  # every printed track melted: peak surface T >= (1 + margin) T_liq inside each machine box
+            if boxes:  # printed tracks melted: peak surface T >= (1 + margin) T_liq inside the melting region
                 l_melt = self._melt_hinge(sp, sources, boxes, gen)
                 loss = loss + w_melt * l_melt
+            l_prior = torch.tensor(0.0)
+            if eta_prior:  # log-normal prior on eta, worth `strength` tracks of relative noise `noise`
+                ar = torch.arange(len(sources))
+                z = (torch.log(sp.eta(ar)) - math.log(eta_prior["mu"])) / eta_prior["s"]
+                l_prior = eta_prior["strength"] * eta_prior["noise"] ** 2 * (z**2).sum() / (2 * len(g))
+                loss = loss + l_prior
             if lam > 0:
                 bi, bs = c["batch_interior"], c["batch_surface"]
                 ii = torch.randint(len(pool["int"]["G"]), (bi,), generator=gen)
@@ -265,7 +297,7 @@ class HybridPINN:
             opt.step()
             if metrics is not None and (step % c["log_every"] == 0 or step == 1):
                 metrics.write(dict(unit=tag, step=step, loss=loss.item(), geo=float(l_geo), pde=l_pde.item(),
-                                   anchor=l_anc.item(), melt=l_melt.item(),
+                                   anchor=l_anc.item(), melt=l_melt.item(), eta_prior=l_prior.item(),
                                    bc=float(l_bc), pde_data=float(l_pd), rw_rms=float(rw.pow(2).mean().sqrt()),
                                    wall_s=time.time() - t0, **{f"{s}_{k}": v for s, d in sp.as_dict().items()
                                                                for k, v in d.items() if v is not None}))
