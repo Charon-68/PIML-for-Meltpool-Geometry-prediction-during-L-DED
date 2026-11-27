@@ -9,6 +9,16 @@
 </p>
 
 <p align="center">
+  <a href="https://meltpool-geometry-prediction-using-piml.streamlit.app/">
+    <img src="https://img.shields.io/badge/%E2%96%B6%20%20Try%20the%20live%20app-meltpool--geometry--prediction--using--piml.streamlit.app-FF4B4B?style=for-the-badge&logo=streamlit&logoColor=white" alt="Try the live app"/>
+  </a>
+</p>
+
+> [!TIP]
+> **Live app: [meltpool-geometry-prediction-using-piml.streamlit.app](https://meltpool-geometry-prediction-using-piml.streamlit.app/)**
+> Set power, speed, spot and feed, and get bead width, height and depth from the PINN, plus its live temperature field. The app is private, so ask the team for an invite.
+
+<p align="center">
   <img src="https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white" alt="Python 3.12"/>
   <img src="https://img.shields.io/badge/PyTorch-PINN-EE4C2C?logo=pytorch&logoColor=white" alt="PyTorch"/>
   <img src="https://img.shields.io/badge/physics-Eagar%E2%80%93Tsai%20%2B%20heat%20equation-f08a2c" alt="Physics"/>
